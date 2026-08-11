@@ -4,7 +4,7 @@ Market regime detection using various methods
 Identifies bull, bear, and sideways market conditions
 """
 
-import pickle
+import json
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +14,75 @@ from hmmlearn import hmm
 from loguru import logger
 from sklearn.cluster import KMeans
 from sklearn.mixture import GaussianMixture
+
+_SAFE_ARCHIVE_VERSION = 1
+
+
+def _encode_model_state(
+    model: object | None,
+) -> tuple[dict[str, dict[str, object]], dict[str, np.ndarray]]:
+    """Separate estimator state into JSON metadata and numeric arrays."""
+    encoded: dict[str, dict[str, object]] = {}
+    arrays: dict[str, np.ndarray] = {}
+    if model is None:
+        return encoded, arrays
+
+    for name, raw_value in vars(model).items():
+        value = (
+            raw_value.item() if isinstance(raw_value, np.generic) else raw_value
+        )
+        if isinstance(value, np.ndarray):
+            key = f"model_array_{len(arrays)}"
+            arrays[key] = value
+            encoded[name] = {"array": key}
+            continue
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError):
+            continue
+        encoded[name] = {"value": value}
+    return encoded, arrays
+
+
+def _restore_model(
+    method: str | None,
+    n_regimes: int,
+    encoded: dict[str, dict[str, object]],
+    arrays: dict[str, np.ndarray],
+    *,
+    is_fitted: bool,
+) -> object | None:
+    """Reconstruct a supported estimator from non-executable state."""
+    if not is_fitted:
+        return None
+
+    covariance_entry = encoded.get("covariance_type", {})
+    covariance_type = str(covariance_entry.get("value", "full"))
+    if method == "hmm":
+        model: object = hmm.GaussianHMM(
+            n_components=n_regimes,
+            covariance_type=covariance_type,
+            random_state=42,
+        )
+    elif method == "kmeans":
+        model = KMeans(n_clusters=n_regimes, random_state=42)
+    elif method == "gmm":
+        model = GaussianMixture(
+            n_components=n_regimes,
+            covariance_type=covariance_type,
+            random_state=42,
+        )
+    else:
+        raise ValueError(f"Unsupported persisted regime method: {method!r}")
+
+    for name, descriptor in encoded.items():
+        value: object
+        if "array" in descriptor:
+            value = arrays[str(descriptor["array"])]
+        else:
+            value = descriptor.get("value")
+        setattr(model, name, value)
+    return model
 
 
 class RegimeDetector:
@@ -36,7 +105,7 @@ class RegimeDetector:
             n_regimes: Number of market regimes (typically 3: bull/bear/sideways)
         """
         self.n_regimes = n_regimes
-        self.model = None
+        self.model: object | None = None
         self.method: str | None = None
         self.is_fitted = False
         self.feature_names: list[str] = []
@@ -221,12 +290,16 @@ class RegimeDetector:
 
         # Add probabilities
         for i in range(self.n_regimes):
-            result = result.with_columns(pl.Series(f"regime_{i}_prob", probabilities[:, i]))
+            result = result.with_columns(
+                pl.Series(f"regime_{i}_prob", probabilities[:, i])
+            )
 
         logger.success("Regime prediction complete")
         return result
 
-    def _sort_regimes(self, data: pd.DataFrame, regimes: np.ndarray) -> np.ndarray:
+    def _sort_regimes(
+        self, data: pd.DataFrame, regimes: np.ndarray
+    ) -> np.ndarray:
         """
         Sort regimes by mean return (bear < sideways < bull)
 
@@ -255,7 +328,9 @@ class RegimeDetector:
         sorted_regimes = sorted(regime_returns.items(), key=lambda x: x[1])
 
         # Create mapping: bear=0, sideways=1, bull=2
-        regime_mapping = {old: new for new, (old, _) in enumerate(sorted_regimes)}
+        regime_mapping = {
+            old: new for new, (old, _) in enumerate(sorted_regimes)
+        }
 
         # Apply mapping
         sorted_labels = np.array([regime_mapping[r] for r in regimes])
@@ -293,49 +368,69 @@ class RegimeDetector:
         return self.predict(data)
 
     def save(self, path: str) -> None:
-        """
-        Save detector to disk
-
-        Args:
-            path: Path to save file
-        """
-        state = {
-            "model": self.model,
+        """Save the detector as a non-executable JSON + NumPy archive."""
+        model_state, arrays = _encode_model_state(self.model)
+        metadata = {
+            "format_version": _SAFE_ARCHIVE_VERSION,
             "method": self.method,
             "n_regimes": self.n_regimes,
             "feature_names": self.feature_names,
             "is_fitted": self.is_fitted,
             "regime_labels": self.regime_labels,
+            "model_state": model_state,
         }
 
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("wb") as handle:
+            np.savez_compressed(
+                handle,
+                metadata=np.asarray(json.dumps(metadata)),
+                **arrays,  # type: ignore[arg-type]
+            )
 
-        with open(path, "wb") as f:
-            pickle.dump(state, f)
-
-        logger.info(f"Saved regime detector to {path}")
+        logger.info("Saved safe regime detector archive to {}", destination)
 
     def load(self, path: str) -> "RegimeDetector":
-        """
-        Load detector from disk
+        """Load a detector archive without enabling pickle execution."""
+        source = Path(path)
+        try:
+            with np.load(source, allow_pickle=False) as archive:
+                metadata = json.loads(str(archive["metadata"].item()))
+                arrays = {
+                    key: np.asarray(archive[key])
+                    for key in archive.files
+                    if key != "metadata"
+                }
+        except (KeyError, OSError, ValueError) as exc:
+            raise ValueError(
+                "Unsupported or unsafe regime detector artifact. "
+                "Legacy pickle files must be retrained and saved in the safe format."
+            ) from exc
 
-        Args:
-            path: Path to load file
+        if metadata.get("format_version") != _SAFE_ARCHIVE_VERSION:
+            raise ValueError(
+                f"Unsupported regime detector format version: "
+                f"{metadata.get('format_version')!r}"
+            )
 
-        Returns:
-            self
-        """
-        with open(path, "rb") as f:
-            state = pickle.load(f)
+        self.method = metadata["method"]
+        self.n_regimes = int(metadata["n_regimes"])
+        self.feature_names = [str(name) for name in metadata["feature_names"]]
+        self.is_fitted = bool(metadata["is_fitted"])
+        self.regime_labels = {
+            int(key): str(value)
+            for key, value in metadata["regime_labels"].items()
+        }
+        self.model = _restore_model(
+            self.method,
+            self.n_regimes,
+            metadata["model_state"],
+            arrays,
+            is_fitted=self.is_fitted,
+        )
 
-        self.model = state["model"]
-        self.method = state["method"]
-        self.n_regimes = state["n_regimes"]
-        self.feature_names = state["feature_names"]
-        self.is_fitted = state["is_fitted"]
-        self.regime_labels = state["regime_labels"]
-
-        logger.info(f"Loaded regime detector from {path}")
+        logger.info("Loaded safe regime detector archive from {}", source)
         return self
 
 
@@ -441,12 +536,16 @@ class RuleBasedRegimeDetector:
 
         # Calculate returns if not present
         if "returns" not in data.columns and "close" in data.columns:
-            result = data.with_columns(pl.col("close").pct_change().alias("returns"))
+            result = data.with_columns(
+                pl.col("close").pct_change().alias("returns")
+            )
         else:
             result = data.clone()
 
         # Calculate rolling volatility
-        result = result.with_columns(pl.col("returns").rolling_std(window).alias("volatility"))
+        result = result.with_columns(
+            pl.col("returns").rolling_std(window).alias("volatility")
+        )
 
         # Classify regime
         vol_regime = []
@@ -499,7 +598,9 @@ class RuleBasedRegimeDetector:
             raise ValueError("Data must contain 'close' column")
 
         # Calculate percentage change over window
-        result = data.with_columns((pl.col("close").pct_change(window)).alias("trend"))
+        result = data.with_columns(
+            (pl.col("close").pct_change(window)).alias("trend")
+        )
 
         # Classify regime
         trend_regime = []
@@ -622,7 +723,9 @@ def combine_regime_signals(
     # Add label
     labels = {0: "bear", 1: "sideways", 2: "bull"}
     result = result.with_columns(
-        pl.col("combined_regime").map_dict(labels).alias("combined_regime_label")  # type: ignore
+        pl.col("combined_regime")
+        .replace_strict(labels)
+        .alias("combined_regime_label")
     )
 
     logger.success("Regime combination complete")

@@ -942,6 +942,11 @@ export interface components {
              */
             ALLOW_RANDOM_MODELS: boolean;
             /**
+             * Allow Synthetic Agent
+             * @default false
+             */
+            ALLOW_SYNTHETIC_AGENT: boolean;
+            /**
              * Allow Synthetic Simulation Fallback
              * @default false
              */

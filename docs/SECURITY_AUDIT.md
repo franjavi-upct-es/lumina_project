@@ -8,6 +8,27 @@ hardening, and git-history secret leakage.
 
 > This document records findings as of the audit date. Line numbers refer to the
 > state of `main` at commit time and may drift as the code evolves.
+## Remediation status — 2026-08-11
+
+The detailed findings below are the original June audit record. This table
+supersedes their status; historical descriptions remain for traceability.
+
+| Finding | Status | Current position |
+| --- | --- | --- |
+| F1 | Resolved | Non-development startup rejects missing, placeholder, or short API keys. |
+| F2 | Partially resolved | Arena reads and both WebSockets authenticate; health remains public by design, while metrics still needs internal-only deployment or authentication. |
+| F3 | Resolved for local Compose | Redis is loopback-bound and dangerous commands are disabled; production still needs password/ACL configuration. |
+| F4 | Resolved | The legacy arbitrary-code worker path remains deleted. |
+| F5 | Resolved | Runtime checkpoint loads use PyTorch's restricted loader and regime detectors use a pickle-free JSON/NumPy archive. |
+| F6 | Resolved | Configuration rejects wildcard CORS origins while credentials are enabled. |
+| F7 | Mitigated locally | TimescaleDB and MLflow bind to loopback; production credentials and authentication remain deployment requirements. |
+| F8 | Open architectural limitation | A browser-delivered API key cannot be secret; replace it with user/session authentication before multi-tenant deployment. |
+| F9 | Resolved | API-key comparison uses constant-time comparison. |
+| F10 | Open | Mutable container tags still need digest or immutable-version pinning. |
+| F11 | Resolved | The legacy raw-SQL execution layer remains deleted. |
+| F12–F13 | Open | Route-label cardinality and authentication rate limiting remain hardening work. |
+| F14–F15 | Informational/resolved | Local artifacts remain ignored and the legacy Streamlit surface remains deleted. |
+
 
 ---
 

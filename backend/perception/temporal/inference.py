@@ -30,7 +30,9 @@ class TFTInferenceService:
         self.window = window
         self.redis = redis
         self.writer = EmbeddingWriter(redis)
-        self._buffers: dict[str, deque] = defaultdict(lambda: deque(maxlen=window))
+        self._buffers: dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=window)
+        )
         self._running = False
 
     async def run(self, tickers: list[str] | None = None) -> None:
@@ -81,7 +83,9 @@ def _pick_device() -> str:
         torch.zeros(1, device="cuda") + 1
         return "cuda"
     except RuntimeError as exc:
-        logger.warning(f"CUDA reports available but probe failed ({exc}); falling back to CPU.")
+        logger.warning(
+            f"CUDA reports available but probe failed ({exc}); falling back to CPU."
+        )
         return "cpu"
 
 
@@ -94,11 +98,13 @@ async def _amain() -> None:
     model = TemporalFusionTransformer()
     ckpt_path = Path(_TFT_CHECKPOINT)
     if ckpt_path.is_file():
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
         state_dict = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else ckpt
         try:
             model.load_state_dict(state_dict)
-            logger.info(f"Loaded TFT weights from {ckpt_path} (device={device})")
+            logger.info(
+                f"Loaded TFT weights from {ckpt_path} (device={device})"
+            )
         except RuntimeError as exc:
             if not settings.ALLOW_RANDOM_MODELS:
                 raise

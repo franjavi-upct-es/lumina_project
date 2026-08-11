@@ -41,17 +41,48 @@ class ArenaSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
     # ---------- Environment ----------
     ENVIRONMENT: Literal["development", "staging", "production"] = "development"
     LOG_LEVEL: str = "INFO"
     LIVE_TICKERS: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["SPY", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "TSLA", "QQQ"]
+        default_factory=lambda: [
+            "SPY",
+            "AAPL",
+            "MSFT",
+            "NVDA",
+            "GOOGL",
+            "AMZN",
+            "TSLA",
+            "QQQ",
+        ]
     )
     ALLOW_RANDOM_MODELS: bool = False
+    ALLOW_SYNTHETIC_AGENT: bool = False
+    """Permit serving an agent checkpoint that was trained on synthetic data
+    (per models/agent/manifest.json data_mode). False in production so a
+    bootstrap model can't be deployed by accident."""
     GRAPH_INFERENCE_INTERVAL_SECONDS: float = 24 * 3600
     AGENT_TICK_INTERVAL_SECONDS: float = 1.0
+    AGENT_DELIBERATION_MS: float = 0.0
+    """Live 'thinking time' budget per decision, in milliseconds.
+
+    **Affects the live/paper loop only** (``backend/integration/agent_loop.py``);
+    it is NOT read by the training pipeline — BC/DR/Sharpe always use
+    ``act``/``act_batch``, never ``deliberate`` — so changing it has no effect on
+    ``scripts/train.sh`` runs. The training-time analogue of the data-appearance
+    'doubt' is ``EnvConfig.observation_lag_steps`` (``OBS_LAG_STEPS``).
+
+    When > 0 the live loop calls ``PPOAgent.deliberate`` instead of ``act``:
+    since inference is well under 100 ms, a 500–1000 ms budget lets the agent
+    pool extra Monte-Carlo Dropout evidence and doubt high-uncertainty moves
+    before committing. 0 (default) keeps the original single-shot ``act`` path,
+    so the 100 ms ``benchmark_e2e`` gate is unaffected. Set it per-run via the
+    ``AGENT_DELIBERATION_MS`` env var for live trading rather than editing this
+    default."""
 
     # ---------- Synthetic feed ----------
     SYNTHETIC_FEED_BOOTSTRAP_DAYS: int = 90
@@ -110,6 +141,12 @@ class Settings(BaseSettings):
     UNCERTAINTY_THRESHOLD: float = 0.85
     MAX_DRAWDOWN_LIMIT: float = 0.20
 
+    # ---------- API-managed background work ----------
+    AUTO_BACKFILL_ON_STARTUP: bool = False
+    """Opt in to a recent yfinance backfill when the API starts."""
+    PORTFOLIO_LOG_INTERVAL_SECONDS: float = Field(default=60.0, gt=0)
+    """Interval between persisted portfolio-equity snapshots."""
+
     # ---------- API ----------
     API_KEY: str = ""
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
@@ -119,16 +156,26 @@ class Settings(BaseSettings):
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
-        if isinstance(value, list):
-            return value
-        return [origin.strip() for origin in value.split(",") if origin.strip()]
+        raw_origins = value if isinstance(value, list) else value.split(",")
+        origins = [
+            str(origin).strip() for origin in raw_origins if str(origin).strip()
+        ]
+        if "*" in origins:
+            raise ValueError(
+                "Wildcard CORS origins are incompatible with credentials"
+            )
+        return origins
 
     @field_validator("LIVE_TICKERS", mode="before")
     @classmethod
     def parse_live_tickers(cls, value: str | list[str]) -> list[str]:
         if isinstance(value, list):
             return [str(t).strip().upper() for t in value if str(t).strip()]
-        return [ticker.strip().upper() for ticker in value.split(",") if ticker.strip()]
+        return [
+            ticker.strip().upper()
+            for ticker in value.split(",")
+            if ticker.strip()
+        ]
 
     @model_validator(mode="after")
     def _enforce_production_secrets(self) -> Settings:
@@ -145,7 +192,9 @@ class Settings(BaseSettings):
                     f"ENVIRONMENT={self.ENVIRONMENT!r} (got an empty or placeholder key)."
                 )
             if len(self.API_KEY) < 16:
-                raise ValueError("API_KEY must be at least 16 characters in staging/production.")
+                raise ValueError(
+                    "API_KEY must be at least 16 characters in staging/production."
+                )
         return self
 
     # Nested settings group for the Spartan Arena subsystem. Uses its own

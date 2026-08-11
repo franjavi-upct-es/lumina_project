@@ -34,7 +34,9 @@ from backend.feature_store.client import FeatureStoreClient
 from backend.fusion.nexus import DeepFusionNexus
 
 if TYPE_CHECKING:
-    from backend.perception.semantic.distilled_llm import DistilledFinancialEncoder
+    from backend.perception.semantic.distilled_llm import (
+        DistilledFinancialEncoder,
+    )
     from backend.perception.structural.gat_model import GraphEncoder
     from backend.perception.temporal.tft_model import TemporalFusionTransformer
 
@@ -70,7 +72,9 @@ class RawAttributionTensors:
 
 
 STATES_ASSEMBLED = Counter(
-    "fusion_states_assembled_total", "Market states written", labelnames=("ticker",)
+    "fusion_states_assembled_total",
+    "Market states written",
+    labelnames=("ticker",),
 )
 STATE_ASSEMBLY_LATENCY = Histogram(
     "fusion_state_latency_seconds",
@@ -145,7 +149,9 @@ class StateAssembler:
         self._gat: GraphEncoder | None = None
         self._ticker_list: list[str] | None = None
         if feature_client.mode != "online":
-            raise ValueError("StateAssembler requires FeatureStoreClient in online mode")
+            raise ValueError(
+                "StateAssembler requires FeatureStoreClient in online mode"
+            )
 
     # ------------------------------------------------------------------
     # Arena-mode helpers (Phase X.3 / X.5 of the Spartan Arena roadmap)
@@ -231,12 +237,16 @@ class StateAssembler:
         with torch.no_grad():
             # --- TFT (capture VSN weights iff requested) ----------------
             if capture_attribution:
-                price_emb_full, vsn_weights = self._tft(price_window, return_vsn_weights=True)
+                price_emb_full, vsn_weights = self._tft(
+                    price_window, return_vsn_weights=True
+                )
             else:
                 price_emb_full, _ = self._tft(price_window)
                 vsn_weights = None
             # --- LLM ---------------------------------------------------
-            semantic_emb_full, _ = self._llm(news_input_ids, news_attention_mask)
+            semantic_emb_full, _ = self._llm(
+                news_input_ids, news_attention_mask
+            )
             # --- GAT (capture per-edge attention iff requested) --------
             if capture_attribution:
                 gat_out, alpha_edge_index, alpha = self._gat(
@@ -262,7 +272,9 @@ class StateAssembler:
                 gated = fused * gate
                 state = self.model.head(gated)
             else:
-                out = self.model(price_emb_full, semantic_emb_full, graph_emb_full)
+                out = self.model(
+                    price_emb_full, semantic_emb_full, graph_emb_full
+                )
                 state = out["market_state"]
                 modality_weights = None
 
@@ -278,7 +290,8 @@ class StateAssembler:
         raw = RawAttributionTensors(
             cross_modal_weights=modality_weights.squeeze(0),
             vsn_weights_by_feature={
-                name: weights.squeeze(0) for name, weights in vsn_weights.items()
+                name: weights.squeeze(0)
+                for name, weights in vsn_weights.items()
             },
             gat_edge_index=alpha_edge_index,
             gat_alpha=alpha,
@@ -317,7 +330,11 @@ class StateAssembler:
                 logger.error(f"Bundle fetch failed for {ticker}: {bundle}")
                 continue
             # mypy: after the isinstance guard, `bundle` is the dict.
-            missing = [k for k in ("price_emb", "semantic_emb", "graph_emb") if k not in bundle]
+            missing = [
+                k
+                for k in ("price_emb", "semantic_emb", "graph_emb")
+                if k not in bundle
+            ]
             if missing:
                 for m in missing:
                     INCOMPLETE_BUNDLES.labels(missing=m).inc()
@@ -330,11 +347,15 @@ class StateAssembler:
             return
         with STATE_ASSEMBLY_LATENCY.time():
             price_t = torch.from_numpy(np.stack(price_list)).to(self.device)
-            semantic_t = torch.from_numpy(np.stack(semantic_list)).to(self.device)
+            semantic_t = torch.from_numpy(np.stack(semantic_list)).to(
+                self.device
+            )
             graph_t = torch.from_numpy(np.stack(graph_list)).to(self.device)
             with torch.no_grad():
                 # return_attention=True yields (B, Heads, 3, 3) cross-modal attention
-                out = self.model(price_t, semantic_t, graph_t, return_attention=True)
+                out = self.model(
+                    price_t, semantic_t, graph_t, return_attention=True
+                )
             states = out["market_state"].cpu().numpy().astype(np.float32)
 
             # Collapse to (B, 3) modality weights for the dashboard.
@@ -342,7 +363,12 @@ class StateAssembler:
             # We take mean over heads (dim 1) and mean over queries (dim 2) to get
             # the importance of each modality as a key (dim 3).
             attn_weights = (
-                out["attention_weights"].mean(dim=1).mean(dim=1).cpu().numpy().astype(np.float32)
+                out["attention_weights"]
+                .mean(dim=1)
+                .mean(dim=1)
+                .cpu()
+                .numpy()
+                .astype(np.float32)
             )
 
             uncertainties: np.ndarray | None = None
@@ -353,14 +379,22 @@ class StateAssembler:
                     graph_t,
                     n_samples=self.uncertainty_samples,
                 )
-                uncertainties = std.mean(dim=-1).cpu().numpy().astype(np.float32)
+                uncertainties = (
+                    std.mean(dim=-1).cpu().numpy().astype(np.float32)
+                )
         now = datetime.now(UTC).isoformat()
         pipe = self.redis.client.pipeline()
         for i, ticker in enumerate(ready_tickers):
             pipe.set(_k_market_state(ticker), states[i].tobytes(), ex=60)
-            pipe.set(_k_state_attention(ticker), attn_weights[i].tobytes(), ex=60)
+            pipe.set(
+                _k_state_attention(ticker), attn_weights[i].tobytes(), ex=60
+            )
             if uncertainties is not None:
-                pipe.set(_k_state_uncertainty(ticker), float(uncertainties[i]), ex=300)
+                pipe.set(
+                    _k_state_uncertainty(ticker),
+                    float(uncertainties[i]),
+                    ex=300,
+                )
             STATES_ASSEMBLED.labels(ticker=ticker).inc()
         await pipe.execute()
         await self.redis.client.publish(
@@ -376,24 +410,32 @@ def _pick_device() -> str:
         torch.zeros(1, device="cuda") + 1
         return "cuda"
     except RuntimeError as exc:
-        logger.warning(f"CUDA reports available but probe failed ({exc}); falling back to CPU.")
+        logger.warning(
+            f"CUDA reports available but probe failed ({exc}); falling back to CPU."
+        )
         return "cpu"
 
 
-def _load_nexus_checkpoint(model: DeepFusionNexus, device: str, settings: Settings) -> None:
+def _load_nexus_checkpoint(
+    model: DeepFusionNexus, device: str, settings: Settings
+) -> None:
     for ckpt_path in _NEXUS_CHECKPOINT_CANDIDATES:
         if not ckpt_path.is_file():
             continue
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
         state_dict = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else ckpt
         try:
             model.load_state_dict(state_dict)
-            logger.info(f"Loaded Nexus weights from {ckpt_path} (device={device})")
+            logger.info(
+                f"Loaded Nexus weights from {ckpt_path} (device={device})"
+            )
             return
         except RuntimeError as exc:
             if not settings.ALLOW_RANDOM_MODELS:
                 raise
-            logger.error(f"Nexus checkpoint {ckpt_path} is incompatible: {exc}.")
+            logger.error(
+                f"Nexus checkpoint {ckpt_path} is incompatible: {exc}."
+            )
     if settings.ALLOW_RANDOM_MODELS:
         logger.warning(
             "No compatible Nexus checkpoint found under models/fusion; running with random weights."

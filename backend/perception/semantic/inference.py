@@ -14,7 +14,10 @@ from backend.config.constants import DIM_SEMANTIC
 from backend.config.settings import get_settings
 from backend.data_engine.storage.redis_cache import RedisCache
 from backend.perception.common.embedding_writer import EmbeddingWriter
-from backend.perception.semantic.distilled_llm import TEACHER_MODEL, DistilledFinancialEncoder
+from backend.perception.semantic.distilled_llm import (
+    TEACHER_MODEL,
+    DistilledFinancialEncoder,
+)
 
 
 class SemanticInferenceService:
@@ -43,7 +46,9 @@ class SemanticInferenceService:
             # ``TimeoutError`` on an idle channel. The 1 s poll also keeps
             # ``_running`` responsive for graceful shutdown.
             while self._running:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=1.0
+                )
                 if msg is None or msg["type"] != "message":
                     continue
                 try:
@@ -91,7 +96,9 @@ def _pick_device() -> str:
         torch.zeros(1, device="cuda") + 1
         return "cuda"
     except RuntimeError as exc:
-        logger.warning(f"CUDA reports available but probe failed ({exc}); falling back to CPU.")
+        logger.warning(
+            f"CUDA reports available but probe failed ({exc}); falling back to CPU."
+        )
         return "cpu"
 
 
@@ -105,10 +112,12 @@ async def _amain() -> None:
     model = DistilledFinancialEncoder()
     ckpt_path = Path(_SEMANTIC_CHECKPOINT)
     if ckpt_path.is_file():
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
         state_dict = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else ckpt
         model.load_state_dict(state_dict)
-        logger.info(f"Loaded semantic encoder weights from {ckpt_path} (device={device})")
+        logger.info(
+            f"Loaded semantic encoder weights from {ckpt_path} (device={device})"
+        )
     elif settings.ALLOW_RANDOM_MODELS:
         logger.warning(
             f"Semantic checkpoint {ckpt_path} not found — running with random weights. "
@@ -124,11 +133,15 @@ async def _amain() -> None:
     await redis.connect()
     service = SemanticInferenceService(model, redis, device=device)
     await service.seed_no_news_embeddings(settings.LIVE_TICKERS)
-    logger.info("SemanticInferenceService starting (subscribed to channel:news.global)")
+    logger.info(
+        "SemanticInferenceService starting (subscribed to channel:news.global)"
+    )
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, lambda: asyncio.create_task(service.stop()))
+        loop.add_signal_handler(
+            sig, lambda: asyncio.create_task(service.stop())
+        )
 
     try:
         await service.run()

@@ -17,7 +17,9 @@ from backend.perception.structural.gat_model import GraphEncoder
 
 
 class GraphInferenceService:
-    def __init__(self, model: GraphEncoder, redis: RedisCache, device: str = "cuda"):
+    def __init__(
+        self, model: GraphEncoder, redis: RedisCache, device: str = "cuda"
+    ):
         self.model = model.to(device).eval()
         self.device = device
         self.redis = redis
@@ -26,13 +28,17 @@ class GraphInferenceService:
     @torch.no_grad()
     async def run_once(self, data: Data, tickers_order: list[str]) -> None:
         if data.x.shape[0] == 0:
-            logger.warning("Graph inference skipped: empty node set (no price data yet?)")
+            logger.warning(
+                "Graph inference skipped: empty node set (no price data yet?)"
+            )
             return
         data = data.to(self.device)
         z = self.model(data.x, data.edge_index, data.edge_attr)
         z_np = z.cpu().numpy().astype(np.float32)
         if z_np.shape[0] != len(tickers_order):
-            logger.error(f"Node count mismatch: {z_np.shape[0]} vs {len(tickers_order)}")
+            logger.error(
+                f"Node count mismatch: {z_np.shape[0]} vs {len(tickers_order)}"
+            )
             return
         for ticker, vec in zip(tickers_order, z_np, strict=True):
             await self.writer.write("graph", ticker, vec)
@@ -50,7 +56,9 @@ def _pick_device() -> str:
         torch.zeros(1, device="cuda") + 1
         return "cuda"
     except RuntimeError as exc:
-        logger.warning(f"CUDA reports available but probe failed ({exc}); falling back to CPU.")
+        logger.warning(
+            f"CUDA reports available but probe failed ({exc}); falling back to CPU."
+        )
         return "cpu"
 
 
@@ -68,10 +76,12 @@ async def _amain() -> None:
     model = GraphEncoder()
     ckpt_path = Path(_GRAPH_CHECKPOINT)
     if ckpt_path.is_file():
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
         state_dict = ckpt.get("model", ckpt) if isinstance(ckpt, dict) else ckpt
         model.load_state_dict(state_dict)
-        logger.info(f"Loaded Graph encoder weights from {ckpt_path} (device={device})")
+        logger.info(
+            f"Loaded Graph encoder weights from {ckpt_path} (device={device})"
+        )
     elif settings.ALLOW_RANDOM_MODELS:
         logger.warning(
             f"Graph checkpoint {ckpt_path} not found — running with random weights. "
@@ -117,7 +127,8 @@ async def _amain() -> None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
                     stop_event.wait(),
-                    timeout=settings.GRAPH_INFERENCE_INTERVAL_SECONDS or _DAILY_INTERVAL_S,
+                    timeout=settings.GRAPH_INFERENCE_INTERVAL_SECONDS
+                    or _DAILY_INTERVAL_S,
                 )
     finally:
         await redis.disconnect()
