@@ -932,6 +932,11 @@ export interface components {
         /** Settings */
         Settings: {
             /**
+             * Agent Deliberation Ms
+             * @default 0
+             */
+            AGENT_DELIBERATION_MS: number;
+            /**
              * Agent Tick Interval Seconds
              * @default 1
              */
@@ -981,6 +986,11 @@ export interface components {
              * @default 1
              */
             ARENA_WORKER_POLL_SECONDS: number;
+            /**
+             * Auto Backfill On Startup
+             * @default false
+             */
+            AUTO_BACKFILL_ON_STARTUP: boolean;
             /**
              * Backtest Synthetic Steps
              * @default 252
@@ -1107,6 +1117,11 @@ export interface components {
              * @default wss://socket.polygon.io/stocks
              */
             POLYGON_WS_URL: string;
+            /**
+             * Portfolio Log Interval Seconds
+             * @default 60
+             */
+            PORTFOLIO_LOG_INTERVAL_SECONDS: number;
             /**
              * Redis Max Connections
              * @default 50
