@@ -66,6 +66,8 @@ data = [
   "yfinance>=0.2.40",
   "beautifulsoup4>=4.12",
   "lxml>=5.0",
+  "scikit-learn>=1.4",
+  "hmmlearn>=0.3",
   "tqdm>=4.66",
   "pyarrow>=15.0",
 ]
@@ -137,6 +139,7 @@ dev = [
   "mkdocs-material>=9.5.0",
   "mkdocstrings[python]>=0.25.0",
   "mkdocstrings-python>=1.10.0",
+  "mkdocs-auto-refresh-build-pages>=1.0.3",
   # Bring along everything else so `pip install -e .[dev]` produces
   # a one-shot development environment.
   "fastapi>=0.110",
@@ -156,6 +159,7 @@ dev = [
   "torch-geometric>=2.7.0",
   "transformers>=5.0,<6",
   "scikit-learn>=1.4",
+  "hmmlearn>=0.3",
   "gymnasium>=0.29",
   "alpaca-py>=0.20",
   "mlflow>=2.10",
