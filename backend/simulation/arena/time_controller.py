@@ -56,7 +56,9 @@ class AdaptiveStepController:
 
     def __init__(self, playback_multiplier: float = 1.0) -> None:
         if playback_multiplier < 1.0:
-            raise ValueError(f"playback_multiplier must be >= 1.0, got {playback_multiplier}")
+            raise ValueError(
+                f"playback_multiplier must be >= 1.0, got {playback_multiplier}"
+            )
         self.playback_multiplier = float(playback_multiplier)
         self._durations: deque[float] = deque(maxlen=ARENA_TIMING_WINDOW_SIZE)
         self._last_timing: StepTiming | None = None
@@ -74,7 +76,10 @@ class AdaptiveStepController:
         # We yield a placeholder so the caller can reference `timing.step_id`
         # inside the block (the durations are zero until the block exits).
         placeholder = StepTiming(
-            step_id=step_id, started_at=started, completed_at=started, duration_ms=0.0
+            step_id=step_id,
+            started_at=started,
+            completed_at=started,
+            duration_ms=0.0,
         )
         try:
             yield placeholder

@@ -30,7 +30,8 @@ from backend.paper_trading.runner import PaperTradingRunner
 
 async def _amain() -> None:
     runner = PaperTradingRunner(
-        allow_heartbeat_only=os.getenv("LUMINA_PAPER_TRADING_HEARTBEAT_ONLY") == "1"
+        allow_heartbeat_only=os.getenv("LUMINA_PAPER_TRADING_HEARTBEAT_ONLY")
+        == "1"
     )
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -38,7 +39,9 @@ async def _amain() -> None:
     try:
         await runner.start()
     except Exception:
-        logger.exception("Paper-trading runner crashed; escalating kill switch.")
+        logger.exception(
+            "Paper-trading runner crashed; escalating kill switch."
+        )
         raise
 
 

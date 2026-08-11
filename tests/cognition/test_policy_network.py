@@ -86,5 +86,8 @@ def test_value_gradient_flows() -> None:
     v = policy.value(state).sum()
     v.backward()
     # At least one parameter must have a non-zero gradient.
-    has_grad = any((p.grad is not None and torch.any(p.grad != 0)) for p in policy.parameters())
+    has_grad = any(
+        (p.grad is not None and torch.any(p.grad != 0))
+        for p in policy.parameters()
+    )
     assert has_grad, "No gradient flowed from value() to policy parameters"

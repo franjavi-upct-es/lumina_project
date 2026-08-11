@@ -36,7 +36,9 @@ def squashed_gaussian() -> SquashedGaussian:
     return SquashedGaussian(mean=mean, log_std=log_std)
 
 
-def test_sample_returns_action_in_open_interval(squashed_gaussian: SquashedGaussian) -> None:
+def test_sample_returns_action_in_open_interval(
+    squashed_gaussian: SquashedGaussian,
+) -> None:
     """Every sampled action must lie strictly inside (-1, 1)."""
     out = squashed_gaussian.sample(deterministic=False)
     assert isinstance(out, SampledAction)
@@ -52,7 +54,9 @@ def test_deterministic_sample_is_tanh_of_mean() -> None:
     assert torch.allclose(out.action, torch.zeros(1, 4), atol=1e-6)
 
 
-def test_log_prob_finite_for_in_range_action(squashed_gaussian: SquashedGaussian) -> None:
+def test_log_prob_finite_for_in_range_action(
+    squashed_gaussian: SquashedGaussian,
+) -> None:
     """log_prob must produce a finite value for any in-range action."""
     action = torch.full((2, 4), 0.5)
     lp = squashed_gaussian.log_prob(action)
@@ -71,7 +75,9 @@ def test_entropy_nonneg(squashed_gaussian: SquashedGaussian) -> None:
 
 def test_log_prob_decreases_as_action_moves_away_from_mode() -> None:
     """For a zero-mean Gaussian, log_prob(0) > log_prob(0.5)."""
-    g = SquashedGaussian(mean=torch.zeros(1, 4), log_std=torch.full((1, 4), math.log(0.3)))
+    g = SquashedGaussian(
+        mean=torch.zeros(1, 4), log_std=torch.full((1, 4), math.log(0.3))
+    )
     near = torch.zeros(1, 4)
     far = torch.full((1, 4), 0.8)
     assert g.log_prob(near).item() > g.log_prob(far).item()

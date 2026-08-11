@@ -49,7 +49,15 @@ def _mask_url(url: str) -> str:
         return url
     userinfo, hostinfo = parts.netloc.rsplit("@", 1)
     username = userinfo.split(":", 1)[0]
-    return urlunsplit((parts.scheme, f"{username}:***@{hostinfo}", parts.path, parts.query, ""))
+    return urlunsplit(
+        (
+            parts.scheme,
+            f"{username}:***@{hostinfo}",
+            parts.path,
+            parts.query,
+            "",
+        )
+    )
 
 
 def _connection_hint(exc: BaseException) -> str:
@@ -65,9 +73,7 @@ def _connection_hint(exc: BaseException) -> str:
             "or run `make backfill-yfinance`, which sets that override."
         )
     else:
-        hint += (
-            "\nMake sure the database is running, for example: `docker compose up -d timescale`."
-        )
+        hint += "\nMake sure the database is running, for example: `docker compose up -d timescale`."
     return hint
 
 
@@ -97,7 +103,9 @@ async def _backfill_polygon(tickers: list[str], start: date, end: date) -> int:
 
     settings = get_settings()
     if not settings.POLYGON_API_KEY:
-        raise RuntimeError("POLYGON_API_KEY is not set; cannot run Polygon backfill.")
+        raise RuntimeError(
+            "POLYGON_API_KEY is not set; cannot run Polygon backfill."
+        )
 
     store = get_timescale_store()
     await store.connect()
@@ -121,10 +129,20 @@ async def _backfill_polygon(tickers: list[str], start: date, end: date) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     configure_logging()
-    parser = argparse.ArgumentParser(description="Backfill OHLCV into TimescaleDB.")
-    parser.add_argument("--source", choices=["yfinance", "polygon"], default="yfinance")
-    parser.add_argument("--start", type=lambda s: datetime.fromisoformat(s).date(), required=True)
-    parser.add_argument("--end", type=lambda s: datetime.fromisoformat(s).date(), required=True)
+    parser = argparse.ArgumentParser(
+        description="Backfill OHLCV into TimescaleDB."
+    )
+    parser.add_argument(
+        "--source", choices=["yfinance", "polygon"], default="yfinance"
+    )
+    parser.add_argument(
+        "--start",
+        type=lambda s: datetime.fromisoformat(s).date(),
+        required=True,
+    )
+    parser.add_argument(
+        "--end", type=lambda s: datetime.fromisoformat(s).date(), required=True
+    )
     parser.add_argument(
         "--tickers",
         default="",
@@ -141,11 +159,15 @@ def main(argv: list[str] | None = None) -> int:
         f"Backfilling {len(tickers)} tickers from {args.source}: {args.start} → {args.end}",
     )
 
-    runner = _backfill_yfinance if args.source == "yfinance" else _backfill_polygon
+    runner = (
+        _backfill_yfinance if args.source == "yfinance" else _backfill_polygon
+    )
     try:
         inserted = asyncio.run(runner(tickers, args.start, args.end))
     except (RuntimeError, OSError) as exc:
-        logger.error(_connection_hint(exc) if isinstance(exc, OSError) else str(exc))
+        logger.error(
+            _connection_hint(exc) if isinstance(exc, OSError) else str(exc)
+        )
         return 1
     logger.success(f"Backfill complete: {inserted} rows")
     return 0

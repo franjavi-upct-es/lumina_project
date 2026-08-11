@@ -34,7 +34,8 @@ class _RedactTokensFilter(logging.Filter):
         if record.args:
             if isinstance(record.args, tuple):
                 record.args = tuple(
-                    _redact_tokens(a) if isinstance(a, str) else a for a in record.args
+                    _redact_tokens(a) if isinstance(a, str) else a
+                    for a in record.args
                 )
             elif isinstance(record.args, dict):
                 record.args = {

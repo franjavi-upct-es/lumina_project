@@ -29,7 +29,8 @@ class SyntheticFeedService:
     def __post_init__(self) -> None:
         self._rng = np.random.default_rng(self.settings.SYNTHETIC_FEED_SEED)
         self._prices = {
-            ticker: 100.0 + 20.0 * i for i, ticker in enumerate(self.settings.LIVE_TICKERS)
+            ticker: 100.0 + 20.0 * i
+            for i, ticker in enumerate(self.settings.LIVE_TICKERS)
         }
         self._running = False
         self._last_news_at = datetime.min.replace(tzinfo=UTC)
@@ -37,8 +38,12 @@ class SyntheticFeedService:
     async def bootstrap_history(self) -> int:
         """Insert daily synthetic OHLCV rows for graph/bootstrap readiness."""
         rows: list[OHLCVRow] = []
-        end = datetime.now(UTC).replace(hour=21, minute=0, second=0, microsecond=0)
-        start = end - timedelta(days=self.settings.SYNTHETIC_FEED_BOOTSTRAP_DAYS)
+        end = datetime.now(UTC).replace(
+            hour=21, minute=0, second=0, microsecond=0
+        )
+        start = end - timedelta(
+            days=self.settings.SYNTHETIC_FEED_BOOTSTRAP_DAYS
+        )
         for ticker_idx, ticker in enumerate(self.settings.LIVE_TICKERS):
             price = 100.0 + 20.0 * ticker_idx
             for day in range(self.settings.SYNTHETIC_FEED_BOOTSTRAP_DAYS):
@@ -46,8 +51,12 @@ class SyntheticFeedService:
                 drift = 0.0003 + ticker_idx * 0.00002
                 shock = float(self._rng.normal(0.0, 0.012))
                 close = max(1.0, price * (1.0 + drift + shock))
-                high = max(price, close) * (1.0 + abs(float(self._rng.normal(0.0, 0.003))))
-                low = min(price, close) * (1.0 - abs(float(self._rng.normal(0.0, 0.003))))
+                high = max(price, close) * (
+                    1.0 + abs(float(self._rng.normal(0.0, 0.003)))
+                )
+                low = min(price, close) * (
+                    1.0 - abs(float(self._rng.normal(0.0, 0.003)))
+                )
                 volume = int(500_000 + self._rng.integers(0, 250_000))
                 rows.append(
                     OHLCVRow(
@@ -79,7 +88,9 @@ class SyntheticFeedService:
                 self.settings.SYNTHETIC_FEED_NEWS_INTERVAL_SECONDS
             ):
                 await self._publish_news()
-            await asyncio.sleep(self.settings.SYNTHETIC_FEED_TICK_INTERVAL_SECONDS)
+            await asyncio.sleep(
+                self.settings.SYNTHETIC_FEED_TICK_INTERVAL_SECONDS
+            )
 
     async def stop(self) -> None:
         self._running = False
@@ -91,9 +102,15 @@ class SyntheticFeedService:
             open_price = self._prices[ticker]
             idiosyncratic = float(self._rng.normal(0.0, 0.002))
             close = max(1.0, open_price * (1.0 + market_shock + idiosyncratic))
-            high = max(open_price, close) * (1.0 + abs(float(self._rng.normal(0.0, 0.0008))))
-            low = min(open_price, close) * (1.0 - abs(float(self._rng.normal(0.0, 0.0008))))
-            volume = int(25_000 + self._rng.integers(0, 10_000) + ticker_idx * 100)
+            high = max(open_price, close) * (
+                1.0 + abs(float(self._rng.normal(0.0, 0.0008)))
+            )
+            low = min(open_price, close) * (
+                1.0 - abs(float(self._rng.normal(0.0, 0.0008)))
+            )
+            volume = int(
+                25_000 + self._rng.integers(0, 10_000) + ticker_idx * 100
+            )
             tick = {
                 "t": timestamp_ms,
                 "o": open_price,
@@ -109,7 +126,11 @@ class SyntheticFeedService:
 
     async def _publish_news(self) -> None:
         now = datetime.now(UTC)
-        tickers = list(self.settings.LIVE_TICKERS[: min(3, len(self.settings.LIVE_TICKERS))])
+        tickers = list(
+            self.settings.LIVE_TICKERS[
+                : min(3, len(self.settings.LIVE_TICKERS))
+            ]
+        )
         payload = {
             "headline": "Synthetic market update: broad risk appetite remains orderly",
             "body": "Deterministic local feed event for Lumina semantic readiness.",
@@ -118,7 +139,9 @@ class SyntheticFeedService:
             "published_at": now.isoformat(),
             "tickers": tickers,
         }
-        await self.redis.client.publish("channel:news.global", json.dumps(payload, default=str))
+        await self.redis.client.publish(
+            "channel:news.global", json.dumps(payload, default=str)
+        )
         self._last_news_at = now
 
 
@@ -134,7 +157,9 @@ async def _amain() -> None:
     service = SyntheticFeedService(redis, timescale, settings)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, lambda: asyncio.create_task(service.stop()))
+        loop.add_signal_handler(
+            sig, lambda: asyncio.create_task(service.stop())
+        )
     try:
         await service.run()
     finally:

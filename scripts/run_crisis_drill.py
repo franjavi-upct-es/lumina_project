@@ -64,9 +64,9 @@ class LehmanGenerator:
             [
                 {
                     "prices": prices,
-                    "market_states": np.random.normal(0, 0.1, (n_steps, NEXUS_OUTPUT_DIM)).astype(
-                        np.float32
-                    ),
+                    "market_states": np.random.normal(
+                        0, 0.1, (n_steps, NEXUS_OUTPUT_DIM)
+                    ).astype(np.float32),
                     "volatility": vol,
                     "uncertainties": uncertainties,
                     "synthetic": True,
@@ -105,9 +105,9 @@ class CryptoWinterGenerator:
             [
                 {
                     "prices": prices,
-                    "market_states": np.random.normal(0, 0.1, (n_steps, NEXUS_OUTPUT_DIM)).astype(
-                        np.float32
-                    ),
+                    "market_states": np.random.normal(
+                        0, 0.1, (n_steps, NEXUS_OUTPUT_DIM)
+                    ).astype(np.float32),
                     "volatility": vol,
                     "uncertainties": uncertainties,
                     "synthetic": True,
@@ -119,20 +119,32 @@ class CryptoWinterGenerator:
 def main() -> int:
     configure_logging()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("lehman", "crypto"), default="lehman")
+    parser.add_argument(
+        "--mode", choices=("lehman", "crypto"), default="lehman"
+    )
     args = parser.parse_args()
 
     if not _REQUIRED_CHECKPOINT.exists():
-        logger.error(f"Trained agent checkpoint not found at {_REQUIRED_CHECKPOINT}.")
+        logger.error(
+            f"Trained agent checkpoint not found at {_REQUIRED_CHECKPOINT}."
+        )
         return 2
 
-    generator = LehmanGenerator() if args.mode == "lehman" else CryptoWinterGenerator()
+    generator = (
+        LehmanGenerator() if args.mode == "lehman" else CryptoWinterGenerator()
+    )
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # 1. Load Agent
-    policy = PolicyNetwork(state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM)
-    policy.load_state_dict(torch.load(_REQUIRED_CHECKPOINT, map_location=device, weights_only=True))
-    agent = PPOAgent(policy=policy, uncertainty_gate=UncertaintyGate(), device=device)
+    policy = PolicyNetwork(
+        state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM
+    )
+    policy.load_state_dict(
+        torch.load(_REQUIRED_CHECKPOINT, map_location=device, weights_only=True)
+    )
+    agent = PPOAgent(
+        policy=policy, uncertainty_gate=UncertaintyGate(), device=device
+    )
 
     # 2. Setup Env
     env_config = EnvConfig(initial_capital=100_000.0)
@@ -192,7 +204,9 @@ def main() -> int:
     # 5. Assertions
     failed = False
     if final_equity <= 0.85 * initial_capital:
-        logger.error(f"FAIL: Final equity ${final_equity:,.2f} is below 85% of initial capital")
+        logger.error(
+            f"FAIL: Final equity ${final_equity:,.2f} is below 85% of initial capital"
+        )
         failed = True
 
     if veto_count <= 10:
@@ -227,7 +241,9 @@ def _save_drill_plot(trace: list[dict], mode: str, stamp: str) -> None:
     ax1.plot(steps, prices, color="blue", label="Asset Price")
     ax1.set_ylabel("Price ($)", color="blue")
     ax1_twin = ax1.twinx()
-    ax1_twin.fill_between(steps, 0, positions, color="gray", alpha=0.3, label="Agent Position")
+    ax1_twin.fill_between(
+        steps, 0, positions, color="gray", alpha=0.3, label="Agent Position"
+    )
     ax1_twin.set_ylabel("Position (Fraction)", color="gray")
     ax1.set_title(f"Lumina V3 Stress Test: {mode.upper()} Mode")
     ax1.grid(True, alpha=0.3)
@@ -235,7 +251,9 @@ def _save_drill_plot(trace: list[dict], mode: str, stamp: str) -> None:
     ax1_twin.legend(loc="upper right")
 
     # 2. Equity
-    ax2.plot(steps, equity, color="green", linewidth=2, label="Portfolio Equity")
+    ax2.plot(
+        steps, equity, color="green", linewidth=2, label="Portfolio Equity"
+    )
     ax2.set_ylabel("Equity ($)")
     ax2.grid(True, alpha=0.3)
 

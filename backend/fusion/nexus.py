@@ -125,7 +125,9 @@ class DeepFusionNexus(nn.Module):
         self.train()
         samples = torch.stack(
             [
-                self.forward(price_emb, semantic_emb, graph_emb, mc_sample=True)["market_state"]
+                self.forward(
+                    price_emb, semantic_emb, graph_emb, mc_sample=True
+                )["market_state"]
                 for _ in range(n_samples)
             ]
         )

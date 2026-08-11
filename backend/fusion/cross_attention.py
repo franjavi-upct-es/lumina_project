@@ -43,7 +43,12 @@ from typing import cast
 import torch
 import torch.nn as nn
 
-from backend.config.constants import DIM_FUSED, DIM_GRAPH, DIM_PRICE, DIM_SEMANTIC
+from backend.config.constants import (
+    DIM_FUSED,
+    DIM_GRAPH,
+    DIM_PRICE,
+    DIM_SEMANTIC,
+)
 
 
 class CrossModalAttention(nn.Module):
@@ -72,12 +77,18 @@ class CrossModalAttention(nn.Module):
     """
 
     def __init__(
-        self, num_heads: int = 8, d_head: int = 64, num_layers: int = 2, dropout: float = 0.1
+        self,
+        num_heads: int = 8,
+        d_head: int = 64,
+        num_layers: int = 2,
+        dropout: float = 0.1,
     ):
         super().__init__()
         self.num_heads = num_heads
         self.d_head = d_head
-        self.d_attn = num_heads * d_head  # working dim inside attn: 8 * 64 = 512
+        self.d_attn = (
+            num_heads * d_head
+        )  # working dim inside attn: 8 * 64 = 512
         self.num_layers = num_layers
 
         # Per-modality "read" projections: native dim → d_attn
@@ -109,7 +120,9 @@ class CrossModalAttention(nn.Module):
 
         # Modality-type embeddings: tells the model "this token is price"
         # vs "this token is semantic", separately from the values.
-        self.modality_embed = nn.Parameter(torch.randn(3, self.d_attn) * (self.d_attn**-0.5))
+        self.modality_embed = nn.Parameter(
+            torch.randn(3, self.d_attn) * (self.d_attn**-0.5)
+        )
 
         # Layer-norms on the native-dim residuals
         self.norm_price = nn.LayerNorm(DIM_PRICE)
@@ -158,20 +171,26 @@ class CrossModalAttention(nn.Module):
             # producing the mean attention each modality *receives*. Rows of the
             # input already sum to 1.0, so the column-mean does too.
             with torch.no_grad():
-                _, w = last_attn(seq, seq, seq, need_weights=True, average_attn_weights=True)
+                _, w = last_attn(
+                    seq, seq, seq, need_weights=True, average_attn_weights=True
+                )
             # w: (B, 3, 3) -> (B, 3)
             modality_weights = w.mean(dim=1)
 
         if return_attention:
             with torch.no_grad():
-                _, w = last_attn(seq, seq, seq, need_weights=True, average_attn_weights=False)
+                _, w = last_attn(
+                    seq, seq, seq, need_weights=True, average_attn_weights=False
+                )
             attn_weights = {"cross_modal": w}  # (B, H, 3, 3)
 
         # --- 4. Write-project each modality back to its native dim, ---
         #        with a residual connection on the native space.
         p_attn, s_attn, g_attn = seq[:, 0], seq[:, 1], seq[:, 2]
         price_out = self.norm_price(price_emb + self.write_price(p_attn))
-        semantic_out = self.norm_semantic(semantic_emb + self.write_semantic(s_attn))
+        semantic_out = self.norm_semantic(
+            semantic_emb + self.write_semantic(s_attn)
+        )
         graph_out = self.norm_graph(graph_emb + self.write_graph(g_attn))
 
         # --- 5. Final concatenation: same shape as input concat (224-d) ---

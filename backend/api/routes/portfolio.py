@@ -26,7 +26,12 @@ from typing import cast
 
 from fastapi import APIRouter, Depends
 
-from backend.api.deps import get_broker, get_redis, get_timescale, require_api_key
+from backend.api.deps import (
+    get_broker,
+    get_redis,
+    get_timescale,
+    require_api_key,
+)
 from backend.api.schemas import (
     EquityPoint,
     PortfolioHistoryResponse,
@@ -78,7 +83,11 @@ async def get_portfolio(
     # is bounded by milliseconds and the worst case is a one-call-late
     # peak update — never a *lower* peak being persisted than reality.
     prior_peak = await _read_peak_equity(redis)
-    new_peak = max(prior_peak, account.equity) if prior_peak is not None else account.equity
+    new_peak = (
+        max(prior_peak, account.equity)
+        if prior_peak is not None
+        else account.equity
+    )
     if prior_peak is None or new_peak > prior_peak:
         await _write_peak_equity(redis, new_peak)
 

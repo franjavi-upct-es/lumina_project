@@ -38,7 +38,9 @@ def generate_pgfplots(csv_path: Path) -> None:
     safety_rows = [r for r in rows if r.get("category") == "safety"]
     print("\n% --- PGFPLOTS: CRISIS SURVIVAL ---")
     print("\\begin{tikzpicture}")
-    print("  \\begin{axis}[ylabel={Final Equity ($)}, title={Model Resilience: Lehman vs Crypto}]")
+    print(
+        "  \\begin{axis}[ylabel={Final Equity ($)}, title={Model Resilience: Lehman vs Crypto}]"
+    )
     print("    \\addplot[blue, mark=square*] coordinates {")
     for r in safety_rows:
         if r["metric"] == "survival_equity":
@@ -51,24 +53,31 @@ def generate_pgfplots(csv_path: Path) -> None:
     sim_rows = [
         r
         for r in rows
-        if r.get("category") == "history" and r.get("metric", "").endswith("_sharpe")
+        if r.get("category") == "history"
+        and r.get("metric", "").endswith("_sharpe")
     ]
     if sim_rows:
         print("\n% --- PGFPLOTS: STABILITY & RELIABILITY ---")
-        print("% Reliability band is a fixed visual tolerance around recorded Sharpe metrics.")
+        print(
+            "% Reliability band is a fixed visual tolerance around recorded Sharpe metrics."
+        )
         print("\\begin{tikzpicture}")
         print(
             "  \\begin{axis}[xlabel={Research Cycle}, ylabel={Sharpe Ratio}, "
             "title={Model Stability Profile}, grid=major, legend pos=north west]"
         )
 
-        print("    \\addplot[name path=A, gray, opacity=0.2, forget plot] coordinates {")
+        print(
+            "    \\addplot[name path=A, gray, opacity=0.2, forget plot] coordinates {"
+        )
         for i, r in enumerate(sim_rows):
             val = float(r["value"])
             print(f"      ({i + 1}, {val - 0.05})")
         print("    };")
 
-        print("    \\addplot[name path=B, gray, opacity=0.2, forget plot] coordinates {")
+        print(
+            "    \\addplot[name path=B, gray, opacity=0.2, forget plot] coordinates {"
+        )
         for i, r in enumerate(sim_rows):
             val = float(r["value"])
             print(f"      ({i + 1}, {val + 0.05})")

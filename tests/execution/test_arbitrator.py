@@ -21,7 +21,9 @@ def _ctx(
 ) -> SafetyContext:
     """Helper to build a 4-D-action SafetyContext quickly."""
     return SafetyContext(
-        proposed_action=np.array([action_dir, 0.0, action_size, 0.0], dtype=np.float32),
+        proposed_action=np.array(
+            [action_dir, 0.0, action_size, 0.0], dtype=np.float32
+        ),
         current_position=current_position,
         equity=equity,
         peak_equity=peak,

@@ -83,7 +83,9 @@ class DivergenceAnalyzer:
 
         # --- Pairwise max L2 distance between action vectors ---------------
         traj_ids = sorted(decisions.keys())
-        actions = np.array([decisions[t].action_vector for t in traj_ids], dtype=np.float64)
+        actions = np.array(
+            [decisions[t].action_vector for t in traj_ids], dtype=np.float64
+        )
         max_l2 = 0.0
         for i in range(len(traj_ids)):
             for j in range(i + 1, len(traj_ids)):
@@ -95,7 +97,9 @@ class DivergenceAnalyzer:
         sharpe_by_traj: dict[int, float] = {}
         for tid in traj_ids:
             returns = subsequent_returns.get(tid, [])
-            sharpe_by_traj[tid] = _sharpe_ratio(returns, annualizer=self._annualizer)
+            sharpe_by_traj[tid] = _sharpe_ratio(
+                returns, annualizer=self._annualizer
+            )
 
         best_tid = max(sharpe_by_traj, key=lambda t: sharpe_by_traj[t])
         worst_tid = min(sharpe_by_traj, key=lambda t: sharpe_by_traj[t])
@@ -148,7 +152,9 @@ class DivergenceAnalyzer:
         return sorted(self._buffer.keys())
 
 
-def _sharpe_ratio(returns: Iterable[float], annualizer: float = _SHARPE_ANNUALIZER) -> float:
+def _sharpe_ratio(
+    returns: Iterable[float], annualizer: float = _SHARPE_ANNUALIZER
+) -> float:
     arr = np.asarray(list(returns), dtype=np.float64)
     if arr.size == 0:
         return 0.0

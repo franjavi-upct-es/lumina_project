@@ -60,7 +60,9 @@ class _Redis:
 
     async def publish_tick(self, ticker: str, tick: dict[str, Any]) -> int:
         self.ticks.append((ticker, tick))
-        await self.client.set(k_tick_latest(ticker), json.dumps(tick).encode("utf-8"))
+        await self.client.set(
+            k_tick_latest(ticker), json.dumps(tick).encode("utf-8")
+        )
         return 1
 
 
@@ -74,7 +76,9 @@ class _Timescale:
 
 
 @pytest.mark.anyio
-async def test_synthetic_feed_bootstraps_history_and_publishes_tick_and_news() -> None:
+async def test_synthetic_feed_bootstraps_history_and_publishes_tick_and_news() -> (
+    None
+):
     settings = Settings(
         _env_file=None,
         LIVE_TICKERS="SPY,AAPL",
@@ -118,7 +122,13 @@ class _Broker:
 class _Agent:
     def act(self, _state: np.ndarray, deterministic: bool = False):
         assert deterministic is True
-        return np.array([0.2, 0.0, 0.0, 0.0], dtype=np.float32), 0.0, 0.0, 0.1, False
+        return (
+            np.array([0.2, 0.0, 0.0, 0.0], dtype=np.float32),
+            0.0,
+            0.0,
+            0.1,
+            False,
+        )
 
 
 class _Orchestrator:
@@ -148,9 +158,13 @@ class _Orchestrator:
 
 
 @pytest.mark.anyio
-async def test_agent_loop_uses_state_market_latest_tick_and_updates_broker() -> None:
+async def test_agent_loop_uses_state_market_latest_tick_and_updates_broker() -> (
+    None
+):
     data = {
-        k_market_state("SPY"): np.ones(NEXUS_OUTPUT_DIM, dtype=np.float32).tobytes(),
+        k_market_state("SPY"): np.ones(
+            NEXUS_OUTPUT_DIM, dtype=np.float32
+        ).tobytes(),
         k_tick_latest("SPY"): json.dumps({"c": 450.0}).encode("utf-8"),
     }
     redis = _Redis(data)
@@ -210,7 +224,13 @@ async def test_agent_loop_skips_when_latest_tick_missing() -> None:
     state vector hours ago, but we refuse to act on it without a
     confirmed live price.
     """
-    redis = _Redis({k_market_state("SPY"): np.ones(NEXUS_OUTPUT_DIM, dtype=np.float32).tobytes()})
+    redis = _Redis(
+        {
+            k_market_state("SPY"): np.ones(
+                NEXUS_OUTPUT_DIM, dtype=np.float32
+            ).tobytes()
+        }
+    )
     broker = _Broker()
     orchestrator = _Orchestrator()
     settings = Settings(_env_file=None, LIVE_TICKERS="SPY")
@@ -238,8 +258,12 @@ class _OrderBroker(_Broker):
         super().__init__()
         self.orders: list[Order] = []
 
-    async def submit_order(self, ticker: str, qty: float, side: str, client_order_id: str) -> Order:
-        order = Order(ticker=ticker, qty=qty, side=side, client_order_id=client_order_id)
+    async def submit_order(
+        self, ticker: str, qty: float, side: str, client_order_id: str
+    ) -> Order:
+        order = Order(
+            ticker=ticker, qty=qty, side=side, client_order_id=client_order_id
+        )
         self.orders.append(order)
         return order
 
@@ -248,7 +272,9 @@ class _OrderBroker(_Broker):
 
 
 @pytest.mark.anyio
-async def test_execution_orchestrator_sizes_order_from_latest_price_and_peak_equity() -> None:
+async def test_execution_orchestrator_sizes_order_from_latest_price_and_peak_equity() -> (
+    None
+):
     broker = _OrderBroker()
     orchestrator = ExecutionOrchestrator(
         broker=broker,

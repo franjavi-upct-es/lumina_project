@@ -21,7 +21,9 @@ async def test_price_stream_preflight_fails_without_polygon_key(
 ) -> None:
     """``POLYGON_API_KEY`` empty → ``_amain`` raises a clear RuntimeError."""
     monkeypatch.setattr(
-        price_stream, "get_settings", lambda: Settings(_env_file=None, POLYGON_API_KEY="")
+        price_stream,
+        "get_settings",
+        lambda: Settings(_env_file=None, POLYGON_API_KEY=""),
     )
 
     with pytest.raises(RuntimeError, match="POLYGON_API_KEY is required"):
@@ -34,7 +36,9 @@ async def test_news_collector_preflight_fails_without_newsapi_key(
 ) -> None:
     """``NEWSAPI_KEY`` empty → ``_amain`` raises a clear RuntimeError."""
     monkeypatch.setattr(
-        news_stream, "get_settings", lambda: Settings(_env_file=None, NEWSAPI_KEY="")
+        news_stream,
+        "get_settings",
+        lambda: Settings(_env_file=None, NEWSAPI_KEY=""),
     )
 
     with pytest.raises(RuntimeError, match="NEWSAPI_KEY is required"):

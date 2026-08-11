@@ -125,7 +125,11 @@ class EndToEndLoop:
 
         # --- Stage 2: Fusion forward (target: ≤ 25 ms incl. uncertainty)
         p = torch.from_numpy(bundle["price_emb"]).unsqueeze(0).to(self.device)
-        s = torch.from_numpy(bundle["semantic_emb"]).unsqueeze(0).to(self.device)
+        s = (
+            torch.from_numpy(bundle["semantic_emb"])
+            .unsqueeze(0)
+            .to(self.device)
+        )
         g = torch.from_numpy(bundle["graph_emb"]).unsqueeze(0).to(self.device)
         with torch.no_grad():
             state_mean, _state_std = self.nexus.encode_with_uncertainty(
@@ -145,9 +149,15 @@ class EndToEndLoop:
         self._peak_equity = max(self._peak_equity, acct.equity)
         position = acct.positions.get(ticker)
         position_fraction = (
-            (position.qty * latest_price / acct.equity) if position and acct.equity > 0 else 0.0
+            (position.qty * latest_price / acct.equity)
+            if position and acct.equity > 0
+            else 0.0
         )
-        drawdown = 1.0 - acct.equity / self._peak_equity if self._peak_equity > 0 else 0.0
+        drawdown = (
+            1.0 - acct.equity / self._peak_equity
+            if self._peak_equity > 0
+            else 0.0
+        )
 
         # --- Stage 3: Agent forward (target: ≤ 10 ms) ------------------
         state_np = state_mean.cpu().numpy().squeeze(0)
@@ -160,7 +170,9 @@ class EndToEndLoop:
             ],
             dtype=np.float32,
         )
-        full_state = np.concatenate([state_np, portfolio_state]).astype(np.float32)
+        full_state = np.concatenate([state_np, portfolio_state]).astype(
+            np.float32
+        )
         action, _log_prob, _value, action_uncertainty, vetoed = self.agent.act(
             full_state,
             deterministic=True,
@@ -190,7 +202,9 @@ class EndToEndLoop:
         ts = datetime.now(UTC).isoformat()
         payload = {
             "ticker": ticker,
-            "action": action.tolist() if hasattr(action, "tolist") else list(action),
+            "action": action.tolist()
+            if hasattr(action, "tolist")
+            else list(action),
             "uncertainty": float(action_uncertainty),
             "vetoed": bool(vetoed),
             "final_action": (

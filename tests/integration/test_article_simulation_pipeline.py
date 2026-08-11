@@ -16,7 +16,9 @@ from backend.simulation.article_simulation import (
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_article_pipeline_writes_report_bundle(tmp_path) -> None:
-    data = synthetic_market_data(n_tickers=5, n_days=420, start=datetime(2020, 1, 1, tzinfo=UTC))
+    data = synthetic_market_data(
+        n_tickers=5, n_days=420, start=datetime(2020, 1, 1, tzinfo=UTC)
+    )
     config = ArticleSimulationConfig(
         output_root=tmp_path / "article",
         checkpoint_root=tmp_path / "models",

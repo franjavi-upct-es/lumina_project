@@ -105,12 +105,20 @@ class ExecutionOrchestrator:
             positions = acct.positions
             position = positions.get(ticker)
             pos_qty = position.qty if position else 0.0
-            if latest_price is None and position and position.avg_entry_price > 0:
+            if (
+                latest_price is None
+                and position
+                and position.avg_entry_price > 0
+            ):
                 latest_price = position.avg_entry_price
             if latest_price is not None and latest_price <= 0:
-                raise ValueError(f"latest_price must be positive for {ticker}, got {latest_price}")
+                raise ValueError(
+                    f"latest_price must be positive for {ticker}, got {latest_price}"
+                )
             current_notional = pos_qty * float(latest_price or 0.0)
-            current_position = current_notional / acct.equity if acct.equity > 0 else 0.0
+            current_position = (
+                current_notional / acct.equity if acct.equity > 0 else 0.0
+            )
             ks_state = await self.ks.get_state()
 
             # Hard fast-path: kill switch armed → liquidate everything.
@@ -158,7 +166,9 @@ class ExecutionOrchestrator:
 
             # Translate the position delta into a broker order.
             if latest_price is None:
-                raise ValueError(f"latest_price is required to size live orders for {ticker}")
+                raise ValueError(
+                    f"latest_price is required to size live orders for {ticker}"
+                )
             target_notional = target_position * acct.equity
             delta_notional = target_notional - current_notional
             side: OrderSide = "buy" if delta_notional > 0 else "sell"

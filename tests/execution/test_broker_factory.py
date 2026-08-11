@@ -17,7 +17,9 @@ def test_broker_factory_builds_paper_broker() -> None:
     reset_broker_singleton()
 
 
-def test_broker_factory_builds_alpaca_broker(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_broker_factory_builds_alpaca_broker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """``BROKER_MODE=alpaca`` must select :class:`AlpacaBroker`.
 
     The real ``AlpacaBroker.__init__`` instantiates ``TradingClient`` which

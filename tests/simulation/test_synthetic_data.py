@@ -21,7 +21,12 @@ from backend.simulation.generators.synthetic_data import (
 def test_gbm_episode_keys_and_shapes() -> None:
     rng = np.random.default_rng(0)
     ep = gbm_episode(n_steps=100, rng=rng)
-    assert set(ep.keys()) >= {"prices", "market_states", "volatility", "uncertainties"}
+    assert set(ep.keys()) >= {
+        "prices",
+        "market_states",
+        "volatility",
+        "uncertainties",
+    }
     assert ep["prices"].shape == (100,)
     assert ep["market_states"].shape == (100, NEXUS_OUTPUT_DIM)
     assert ep["volatility"].shape == (100,)

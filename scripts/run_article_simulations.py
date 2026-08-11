@@ -28,10 +28,16 @@ _LOCAL_TIMESCALE_HOST = "localhost"
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run Lumina article simulations.")
-    parser.add_argument("--output-root", type=Path, default=Path("artifacts/article_sims"))
+    parser = argparse.ArgumentParser(
+        description="Run Lumina article simulations."
+    )
+    parser.add_argument(
+        "--output-root", type=Path, default=Path("artifacts/article_sims")
+    )
     parser.add_argument("--checkpoint-root", type=Path, default=Path("models"))
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument(
+        "--device", choices=("auto", "cpu", "cuda"), default="auto"
+    )
     parser.add_argument("--nexus-epochs", type=int, default=50)
     parser.add_argument("--hard-epochs", type=int, default=50)
     parser.add_argument("--hard-early-stop-patience", type=int, default=8)
@@ -141,14 +147,26 @@ def _parse_seed_spec(spec: str) -> list[int]:
 
 
 def _summarize_run(out_dir: Path) -> dict[str, Any]:
-    nexus = json.loads((out_dir / "nexus_metrics.json").read_text(encoding="utf-8"))
-    arena = json.loads((out_dir / "arena_metrics.json").read_text(encoding="utf-8"))
-    feedback = json.loads((out_dir / "feedback_summary.json").read_text(encoding="utf-8"))
-    manifest = json.loads((out_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    nexus = json.loads(
+        (out_dir / "nexus_metrics.json").read_text(encoding="utf-8")
+    )
+    arena = json.loads(
+        (out_dir / "arena_metrics.json").read_text(encoding="utf-8")
+    )
+    feedback = json.loads(
+        (out_dir / "feedback_summary.json").read_text(encoding="utf-8")
+    )
+    manifest = json.loads(
+        (out_dir / "run_manifest.json").read_text(encoding="utf-8")
+    )
     initial = nexus["initial"]
     hard = nexus["hard_example"]
-    base = {row["scenario"]: row for row in arena if row["phase"] == "baseline_eval"}
-    post = {row["scenario"]: row for row in arena if row["phase"] == "post_feedback"}
+    base = {
+        row["scenario"]: row for row in arena if row["phase"] == "baseline_eval"
+    }
+    post = {
+        row["scenario"]: row for row in arena if row["phase"] == "post_feedback"
+    }
     valtest = [
         post[name]["mean_sharpe"] - base[name]["mean_sharpe"]
         for name in post
@@ -170,19 +188,32 @@ def _summarize_run(out_dir: Path) -> dict[str, Any]:
         "run_id": out_dir.name,
         "seed": manifest["config"]["seed"],
         "status": manifest["status"],
-        "val_loss_delta_pct": _pct_delta(initial["val"]["loss"], hard["val"]["loss"]),
+        "val_loss_delta_pct": _pct_delta(
+            initial["val"]["loss"], hard["val"]["loss"]
+        ),
         "test_directional_edge": (
-            hard["test"]["directional_accuracy"] - hard["test"]["naive_directional_accuracy"]
+            hard["test"]["directional_accuracy"]
+            - hard["test"]["naive_directional_accuracy"]
         ),
         "arena_valtest_sharpe_improved": sum(delta > 0 for delta in valtest),
         "arena_valtest_scenarios": len(valtest),
-        "arena_avg_valtest_dsharpe": sum(valtest) / len(valtest) if valtest else 0.0,
-        "arena_repeat_rate_baseline": sum(repeat_base) / len(repeat_base) if repeat_base else 0.0,
-        "arena_repeat_rate_post": sum(repeat_post) / len(repeat_post) if repeat_post else 0.0,
-        "arena_avg_bad_repeat_delta": sum(bad_repeat) / len(bad_repeat) if bad_repeat else 0.0,
+        "arena_avg_valtest_dsharpe": sum(valtest) / len(valtest)
+        if valtest
+        else 0.0,
+        "arena_repeat_rate_baseline": sum(repeat_base) / len(repeat_base)
+        if repeat_base
+        else 0.0,
+        "arena_repeat_rate_post": sum(repeat_post) / len(repeat_post)
+        if repeat_post
+        else 0.0,
+        "arena_avg_bad_repeat_delta": sum(bad_repeat) / len(bad_repeat)
+        if bad_repeat
+        else 0.0,
         "feedback_verdict": diagnosis.get("verdict", ""),
         "counterfactual_pairs": feedback.get("counterfactual_pairs", 0),
-        "bc_accuracy": feedback.get("behavioral_cloning", {}).get("accuracy", 0.0),
+        "bc_accuracy": feedback.get("behavioral_cloning", {}).get(
+            "accuracy", 0.0
+        ),
         "output_dir": str(out_dir),
     }
 
@@ -191,7 +222,9 @@ def _pct_delta(before: float, after: float) -> float:
     return ((after / before) - 1.0) * 100.0 if before else 0.0
 
 
-def _write_sweep_summary(output_root: Path, rows: list[dict[str, Any]]) -> tuple[Path, Path]:
+def _write_sweep_summary(
+    output_root: Path, rows: list[dict[str, Any]]
+) -> tuple[Path, Path]:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     summary_dir = output_root / "seed_sweeps"
     summary_dir.mkdir(parents=True, exist_ok=True)
@@ -247,7 +280,9 @@ async def _load_market_data_for_run(
     try:
         market_data, inventory = await load_market_data_from_timescale()
         if not market_data.tickers:
-            raise RuntimeError("Timescale returned no OHLCV rows for the article universe")
+            raise RuntimeError(
+                "Timescale returned no OHLCV rows for the article universe"
+            )
         return market_data, inventory
     except Exception as exc:
         if args.data_source == "timescale":
@@ -264,9 +299,13 @@ async def _load_market_data_for_run(
         return _synthetic_data_for_run(args, config), None
 
 
-async def _run_one(args: argparse.Namespace, config: ArticleSimulationConfig) -> Path:
+async def _run_one(
+    args: argparse.Namespace, config: ArticleSimulationConfig
+) -> Path:
     market_data, inventory = await _load_market_data_for_run(args, config)
-    return await run_article_pipeline(config, market_data=market_data, inventory=inventory)
+    return await run_article_pipeline(
+        config, market_data=market_data, inventory=inventory
+    )
 
 
 async def _amain() -> int:

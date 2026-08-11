@@ -94,7 +94,9 @@ class ActorNetwork(nn.Module):
     ):
         super().__init__()
         if distribution not in ("gaussian", "beta"):
-            raise ValueError(f"distribution must be 'gaussian' or 'beta', got {distribution}")
+            raise ValueError(
+                f"distribution must be 'gaussian' or 'beta', got {distribution}"
+            )
         self.distribution = distribution
         self.action_dim = action_dim
         self.log_std_min = log_std_min
@@ -159,8 +161,12 @@ class QCriticNetwork(nn.Module):
     ):
         super().__init__()
         in_dim = state_dim + action_dim
-        self.q1 = nn.Sequential(_MLPTrunk(in_dim, hidden_dim, dropout), nn.Linear(hidden_dim, 1))
-        self.q2 = nn.Sequential(_MLPTrunk(in_dim, hidden_dim, dropout), nn.Linear(hidden_dim, 1))
+        self.q1 = nn.Sequential(
+            _MLPTrunk(in_dim, hidden_dim, dropout), nn.Linear(hidden_dim, 1)
+        )
+        self.q2 = nn.Sequential(
+            _MLPTrunk(in_dim, hidden_dim, dropout), nn.Linear(hidden_dim, 1)
+        )
 
     def forward(
         self, state: torch.Tensor, action: torch.Tensor

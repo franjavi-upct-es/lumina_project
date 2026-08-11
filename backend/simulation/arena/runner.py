@@ -142,7 +142,8 @@ class ArenaRunner:
         env_factory: EnvFactory,
         state_builder: StateAssembler | None = None,
         timescale: TimescaleStore | None = None,
-        explanation_sink: Callable[[StepExplanation], asyncio.Future | None] | None = None,
+        explanation_sink: Callable[[StepExplanation], asyncio.Future | None]
+        | None = None,
         policy_uses_full_observation: bool = False,
         divergence_annualization_periods: float | None = None,
         mlflow_tracking_uri: str | None = None,
@@ -166,7 +167,9 @@ class ArenaRunner:
         # Trace of decisions, indexed by step then trajectory_id.
         self._records_by_step: dict[int, dict[int, DecisionRecord]] = {}
         # Trace of decisions, indexed by trajectory_id.
-        self._records_by_trajectory: dict[int, list[DecisionRecord]] = defaultdict(list)
+        self._records_by_trajectory: dict[int, list[DecisionRecord]] = (
+            defaultdict(list)
+        )
         # Explanation dispatch — bounded queue + dedicated consumer task.
         # The queue is created lazily in ``run()`` so that the bound is
         # taken against the loop that actually owns the arena execution.
@@ -183,7 +186,9 @@ class ArenaRunner:
         )
         divergence_kwargs = {}
         if divergence_annualization_periods is not None:
-            divergence_kwargs["annualization_periods"] = divergence_annualization_periods
+            divergence_kwargs["annualization_periods"] = (
+                divergence_annualization_periods
+            )
         self.divergence_analyzer = DivergenceAnalyzer(
             n_trajectories=self.metadata.n_trajectories,
             **divergence_kwargs,
@@ -200,7 +205,9 @@ class ArenaRunner:
         # Local/test runs use a filesystem tracking backend (``file://`` or a
         # bare path). Recent MLflow refuses the file store unless this opt-in is
         # set, so enable it whenever we are not pointed at a database/HTTP store.
-        if not tracking_uri.startswith(("http://", "https://", "postgresql", "sqlite", "mysql")):
+        if not tracking_uri.startswith(
+            ("http://", "https://", "postgresql", "sqlite", "mysql")
+        ):
             os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
         mlflow.set_tracking_uri(tracking_uri)
         mlflow.set_experiment(settings.MLFLOW_EXPERIMENT_NAME)
@@ -233,7 +240,9 @@ class ArenaRunner:
                 if sharpes:
                     mlflow.log_metrics(
                         {
-                            "mean_sharpe": float(np.mean(list(sharpes.values()))),
+                            "mean_sharpe": float(
+                                np.mean(list(sharpes.values()))
+                            ),
                             "max_sharpe": float(np.max(list(sharpes.values()))),
                             "min_sharpe": float(np.min(list(sharpes.values()))),
                         }
@@ -250,7 +259,9 @@ class ArenaRunner:
                 await self.logger.finalize()
                 mlflow.set_tag("status", "failed")
                 mlflow.log_param("failure_reason", str(exc))
-                return await self._mark_done(ArenaRunStatus.FAILED, failure_reason=str(exc))
+                return await self._mark_done(
+                    ArenaRunStatus.FAILED, failure_reason=str(exc)
+                )
             finally:
                 await self._stop_explanation_consumer()
 
@@ -264,7 +275,9 @@ class ArenaRunner:
     def _start_explanation_consumer(self) -> None:
         if self._explanation_sink is None:
             return
-        self._explanation_queue = asyncio.Queue(maxsize=ARENA_EXPLANATION_QUEUE_SIZE)
+        self._explanation_queue = asyncio.Queue(
+            maxsize=ARENA_EXPLANATION_QUEUE_SIZE
+        )
         self._explanation_consumer_task = asyncio.create_task(
             self._explanation_consumer_loop(),
             name=f"arena-explanation-consumer-{self._run_id_label}",
@@ -303,7 +316,9 @@ class ArenaRunner:
                 maybe = sink(explanation)
                 if asyncio.iscoroutine(maybe):
                     await maybe
-                ARENA_EXPLANATIONS_EMITTED.labels(run_id=self._run_id_label).inc()
+                ARENA_EXPLANATIONS_EMITTED.labels(
+                    run_id=self._run_id_label
+                ).inc()
             except asyncio.CancelledError:
                 # ``task_done`` must run before re-raising so a concurrent
                 # ``queue.join()`` in shutdown can complete instead of hanging.
@@ -336,7 +351,9 @@ class ArenaRunner:
                 break
             sim_timestamp = sim_start + timedelta(minutes=step_index)
             async with self.time_controller.step(step_index):
-                step_records = await self._run_one_step(step_index, sim_timestamp)
+                step_records = await self._run_one_step(
+                    step_index, sim_timestamp
+                )
 
             self._records_by_step[step_index] = step_records
             for tid, record in step_records.items():
@@ -347,12 +364,18 @@ class ArenaRunner:
                 step_metrics = {}
                 for tid, record in step_records.items():
                     if record.realized_reward is not None:
-                        step_metrics[f"reward_t{tid}"] = float(record.realized_reward)
-                    step_metrics[f"confidence_t{tid}"] = float(record.confidence)
+                        step_metrics[f"reward_t{tid}"] = float(
+                            record.realized_reward
+                        )
+                    step_metrics[f"confidence_t{tid}"] = float(
+                        record.confidence
+                    )
                 if step_metrics:
                     mlflow.log_metrics(step_metrics, step=step_index)
 
-            self.divergence_analyzer.ingest_step(step_index, sim_timestamp, step_records)
+            self.divergence_analyzer.ingest_step(
+                step_index, sim_timestamp, step_records
+            )
 
             # Finalize the divergence window K steps in the past.
             ready_step = step_index - ARENA_DIVERGENCE_HORIZON_BARS
@@ -381,7 +404,9 @@ class ArenaRunner:
         obs = self._latest_obs[t_id]
         policy_state = self._policy_state(obs)
 
-        action_array, _log_prob, _value, uncertainty, vetoed = self.agent.act(policy_state)
+        action_array, _log_prob, _value, uncertainty, vetoed = self.agent.act(
+            policy_state
+        )
         action_array = np.asarray(action_array, dtype=np.float32).reshape(-1)
         if action_array.size != ACTION_DIM:
             raise RuntimeError(
@@ -432,7 +457,9 @@ class ArenaRunner:
             try:
                 self._explanation_queue.put_nowait(explanation)
             except asyncio.QueueFull:
-                ARENA_EXPLANATIONS_DROPPED.labels(run_id=self._run_id_label).inc()
+                ARENA_EXPLANATIONS_DROPPED.labels(
+                    run_id=self._run_id_label
+                ).inc()
 
         if vetoed:
             logger.debug(
@@ -443,15 +470,21 @@ class ArenaRunner:
             )
         return record
 
-    async def _finalize_divergence_for(self, step_index: int) -> DivergencePoint | None:
+    async def _finalize_divergence_for(
+        self, step_index: int
+    ) -> DivergencePoint | None:
         # Use the last K-bar window of per-trajectory returns ending at the
         # most recent completed step.
         returns_window: dict[int, list[float]] = {}
         for t_id, history in enumerate(self._returns_history):
             tail_start = max(0, step_index)
-            tail_end = min(len(history), step_index + ARENA_DIVERGENCE_HORIZON_BARS)
+            tail_end = min(
+                len(history), step_index + ARENA_DIVERGENCE_HORIZON_BARS
+            )
             returns_window[t_id] = list(history[tail_start:tail_end])
-        return self.divergence_analyzer.finalize_step(step_index, returns_window)
+        return self.divergence_analyzer.finalize_step(
+            step_index, returns_window
+        )
 
     async def _flush_pending_divergences(self) -> None:
         for step_index in self.divergence_analyzer.pending_step_indices():
@@ -577,7 +610,11 @@ def _per_trajectory_sharpe(
     for tid, records in decisions_by_trajectory.items():
         # Using realized_reward as a proxy for per-bar return (scaled)
         rewards = np.asarray(
-            [r.realized_reward for r in records if r.realized_reward is not None],
+            [
+                r.realized_reward
+                for r in records
+                if r.realized_reward is not None
+            ],
             dtype=np.float64,
         )
         if rewards.size < 2:
@@ -602,7 +639,9 @@ def _stub_attribution() -> AttributionPayload:
     )
 
 
-def make_random_seeds(n: int, *, rng: np.random.Generator | None = None) -> list[int]:
+def make_random_seeds(
+    n: int, *, rng: np.random.Generator | None = None
+) -> list[int]:
     """Convenience: produce a list of ``n`` reproducibility-safe seeds."""
     rng = rng or np.random.default_rng()
     return [int(s) for s in rng.integers(0, 2**31 - 1, size=n)]

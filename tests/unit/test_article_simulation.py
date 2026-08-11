@@ -27,7 +27,9 @@ def test_detect_cadence_daily() -> None:
 
 
 def test_split_builder_prevents_temporal_leakage() -> None:
-    data = synthetic_market_data(n_tickers=5, n_days=260, start=datetime(2020, 1, 1, tzinfo=UTC))
+    data = synthetic_market_data(
+        n_tickers=5, n_days=260, start=datetime(2020, 1, 1, tzinfo=UTC)
+    )
     config = ArticleSimulationConfig(
         window_days=20,
         horizon_days=5,
@@ -49,7 +51,9 @@ def test_split_builder_prevents_temporal_leakage() -> None:
 
 
 def test_universe_scenario_selector_is_deterministic() -> None:
-    data = synthetic_market_data(n_tickers=6, n_days=1200, start=datetime(2013, 1, 1, tzinfo=UTC))
+    data = synthetic_market_data(
+        n_tickers=6, n_days=1200, start=datetime(2013, 1, 1, tzinfo=UTC)
+    )
     config = ArticleSimulationConfig(
         scenario_window_days=45,
         scenario_step_days=9,
@@ -72,10 +76,15 @@ def test_universe_scenario_selector_is_deterministic() -> None:
 
 
 def test_default_universe_scenarios_use_article_windows_when_covered() -> None:
-    data = synthetic_market_data(n_tickers=6, n_days=13_500, start=datetime(1989, 1, 1, tzinfo=UTC))
+    data = synthetic_market_data(
+        n_tickers=6, n_days=13_500, start=datetime(1989, 1, 1, tzinfo=UTC)
+    )
     scenarios = select_universe_scenarios(data, ArticleSimulationConfig())
 
-    assert [(s.name, s.start.date().isoformat(), s.end.date().isoformat()) for s in scenarios] == [
+    assert [
+        (s.name, s.start.date().isoformat(), s.end.date().isoformat())
+        for s in scenarios
+    ] == [
         ("train_trend_sanity", "1990-11-01", "1991-10-30"),
         ("val_chop_calibration", "2018-09-05", "2019-09-05"),
         ("test_drawdown_stress", "2020-02-06", "2021-02-04"),
@@ -124,8 +133,18 @@ def test_status_marks_learned_when_three_evidence_layers_pass() -> None:
         },
     ]
     arena_rows = [
-        {"phase": "baseline_eval", "scenario": "a", "split": "test", "mean_sharpe": 0.1},
-        {"phase": "post_feedback", "scenario": "a", "split": "test", "mean_sharpe": 0.2},
+        {
+            "phase": "baseline_eval",
+            "scenario": "a",
+            "split": "test",
+            "mean_sharpe": 0.1,
+        },
+        {
+            "phase": "post_feedback",
+            "scenario": "a",
+            "split": "test",
+            "mean_sharpe": 0.2,
+        },
     ]
 
     assert determine_status(nexus_rows, arena_rows, n_pairs=1) == "learned"
@@ -144,11 +163,24 @@ def test_status_marks_partial_learning_when_two_evidence_layers_pass() -> None:
         },
     ]
     arena_rows = [
-        {"phase": "baseline_eval", "scenario": "a", "split": "test", "mean_sharpe": 0.1},
-        {"phase": "post_feedback", "scenario": "a", "split": "test", "mean_sharpe": 0.2},
+        {
+            "phase": "baseline_eval",
+            "scenario": "a",
+            "split": "test",
+            "mean_sharpe": 0.1,
+        },
+        {
+            "phase": "post_feedback",
+            "scenario": "a",
+            "split": "test",
+            "mean_sharpe": 0.2,
+        },
     ]
 
-    assert determine_status(nexus_rows, arena_rows, n_pairs=1) == "partial_learning"
+    assert (
+        determine_status(nexus_rows, arena_rows, n_pairs=1)
+        == "partial_learning"
+    )
 
 
 def test_status_keeps_single_signal_inconclusive() -> None:
@@ -163,8 +195,18 @@ def test_status_keeps_single_signal_inconclusive() -> None:
         },
     ]
     arena_rows = [
-        {"phase": "baseline_eval", "scenario": "a", "split": "test", "mean_sharpe": 0.2},
-        {"phase": "post_feedback", "scenario": "a", "split": "test", "mean_sharpe": 0.1},
+        {
+            "phase": "baseline_eval",
+            "scenario": "a",
+            "split": "test",
+            "mean_sharpe": 0.2,
+        },
+        {
+            "phase": "post_feedback",
+            "scenario": "a",
+            "split": "test",
+            "mean_sharpe": 0.1,
+        },
     ]
 
     assert determine_status(nexus_rows, arena_rows, n_pairs=1) == "inconclusive"
@@ -190,7 +232,11 @@ def test_nested_metrics_merge_duplicate_phase_split_rows() -> None:
     nested = _rows_to_nested_metrics(
         [
             {"phase": "hard_example", "split": "train", "loss": 0.1},
-            {"phase": "hard_example", "split": "train", "hard_example_count": 3.0},
+            {
+                "phase": "hard_example",
+                "split": "train",
+                "hard_example_count": 3.0,
+            },
         ]
     )
 
@@ -200,7 +246,11 @@ def test_nested_metrics_merge_duplicate_phase_split_rows() -> None:
 
 def test_metric_inputs_tolerate_flat_arrays() -> None:
     data = synthetic_market_data(n_tickers=3, n_days=90)
-    config = ArticleSimulationConfig(window_days=10, horizon_days=2, stride_days=2)
+    config = ArticleSimulationConfig(
+        window_days=10, horizon_days=2, stride_days=2
+    )
     samples = build_samples(data, config)
-    all_targets = np.asarray([s.target_return for rows in samples.values() for s in rows])
+    all_targets = np.asarray(
+        [s.target_return for rows in samples.values() for s in rows]
+    )
     assert np.isfinite(all_targets).all()

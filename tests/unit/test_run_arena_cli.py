@@ -7,7 +7,9 @@ import pytest
 from scripts.run_arena import _resolve_mlflow_tracking_uri
 
 
-def test_resolve_mlflow_tracking_uri_prefers_cli_value(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_mlflow_tracking_uri_prefers_cli_value(
+    tmp_path: Path, monkeypatch
+) -> None:
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://mlflow:5000")
 
     uri = _resolve_mlflow_tracking_uri(tmp_path, "http://localhost:5000")
@@ -15,7 +17,9 @@ def test_resolve_mlflow_tracking_uri_prefers_cli_value(tmp_path: Path, monkeypat
     assert uri == "http://localhost:5000"
 
 
-@pytest.mark.parametrize("env_uri", [None, "http://mlflow:5000", "http://mlflow:5000/"])
+@pytest.mark.parametrize(
+    "env_uri", [None, "http://mlflow:5000", "http://mlflow:5000/"]
+)
 def test_resolve_mlflow_tracking_uri_defaults_to_local_sqlite(
     tmp_path: Path,
     monkeypatch,

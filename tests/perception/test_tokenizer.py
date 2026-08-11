@@ -45,8 +45,12 @@ def _make_fake_tokenizer(max_len: int = 256) -> MagicMock:
             ids = [1] * ml
             mask = [1] * ml
         if kwargs.get("return_tensors") == "pt":
-            t_ids = torch.tensor([ids] if not isinstance(text, list) else ids, dtype=torch.long)
-            t_mask = torch.tensor([mask] if not isinstance(text, list) else mask, dtype=torch.long)
+            t_ids = torch.tensor(
+                [ids] if not isinstance(text, list) else ids, dtype=torch.long
+            )
+            t_mask = torch.tensor(
+                [mask] if not isinstance(text, list) else mask, dtype=torch.long
+            )
             return {"input_ids": t_ids, "attention_mask": t_mask}
         return {"input_ids": ids, "attention_mask": mask}
 
@@ -82,7 +86,9 @@ def test_encode_batch_returns_batched_tensors(mock_from_pretrained):
     mock_from_pretrained.return_value = _make_fake_tokenizer()
     from backend.perception.semantic.tokenizer import encode_batch
 
-    out = encode_batch(["headline one", "headline two", "headline three"], max_len=32)
+    out = encode_batch(
+        ["headline one", "headline two", "headline three"], max_len=32
+    )
     assert out["input_ids"].shape == (3, 32)
     assert out["attention_mask"].shape == (3, 32)
 

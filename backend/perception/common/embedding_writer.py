@@ -9,7 +9,9 @@ from prometheus_client import Counter, Histogram
 
 from backend.data_engine.storage.redis_cache import EmbeddingKind, RedisCache
 
-EMBEDDINGS_WRITTEN = Counter("embeddings_written_total", "Embeddings written", labelnames=("kind",))
+EMBEDDINGS_WRITTEN = Counter(
+    "embeddings_written_total", "Embeddings written", labelnames=("kind",)
+)
 EMBEDDING_WRITE_LATENCY = Histogram(
     "embedding_write_latency_seconds",
     "Latency of embedding writes",
@@ -22,7 +24,9 @@ class EmbeddingWriter:
     def __init__(self, redis: RedisCache) -> None:
         self._redis = redis
 
-    async def write(self, kind: EmbeddingKind, ticker: str, vec: np.ndarray) -> None:
+    async def write(
+        self, kind: EmbeddingKind, ticker: str, vec: np.ndarray
+    ) -> None:
         if not np.isfinite(vec).all():
             logger.warning(f"Skipped {kind}/{ticker}: non-finite values")
             return
@@ -30,6 +34,8 @@ class EmbeddingWriter:
             await self._redis.set_embedding(kind, ticker, vec)
         EMBEDDINGS_WRITTEN.labels(kind=kind).inc()
 
-    async def write_batch(self, kind: EmbeddingKind, vecs: dict[str, np.ndarray]) -> None:
+    async def write_batch(
+        self, kind: EmbeddingKind, vecs: dict[str, np.ndarray]
+    ) -> None:
         for ticker, vec in vecs.items():
             await self.write(kind, ticker, vec)

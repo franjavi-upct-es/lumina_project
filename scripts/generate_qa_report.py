@@ -45,7 +45,9 @@ def _read_or_placeholder(path: Path | None, label: str) -> str:
 
 def _build_report(reports_dir: Path) -> str:
     today = datetime.now(UTC).date().isoformat()
-    parity = _read_or_placeholder(reports_dir / "parity_phase3.md", "Parity report")
+    parity = _read_or_placeholder(
+        reports_dir / "parity_phase3.md", "Parity report"
+    )
     crisis = _latest("crisis_drill_*.json", reports_dir)
     benchmark = _latest("benchmark_e2e_*.csv", reports_dir)
     daily = _latest("*.md", reports_dir / "daily")
@@ -59,16 +61,22 @@ def _build_report(reports_dir: Path) -> str:
         if crisis
         else "_Crisis drill artefact not yet available._\n",
         "\n## 3. Latency benchmarks\n",
-        f"Latest CSV: `{benchmark}`\n" if benchmark else "_Benchmark CSV not yet available._\n",
+        f"Latest CSV: `{benchmark}`\n"
+        if benchmark
+        else "_Benchmark CSV not yet available._\n",
         "\n## 4. Most recent daily report\n",
-        daily.read_text() if daily and daily.exists() else "_No daily reports yet._\n",
+        daily.read_text()
+        if daily and daily.exists()
+        else "_No daily reports yet._\n",
     ]
     return "\n".join(pieces)
 
 
 def main() -> int:
     configure_logging()
-    parser = argparse.ArgumentParser(description="Aggregate Phase-8 QA artefacts.")
+    parser = argparse.ArgumentParser(
+        description="Aggregate Phase-8 QA artefacts."
+    )
     parser.add_argument("--reports-dir", default="reports", type=Path)
     parser.add_argument("--out", default=None, type=Path)
     args = parser.parse_args()

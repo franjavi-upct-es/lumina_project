@@ -163,7 +163,9 @@ class YFinanceCollector:
         """
         if days_back > 7:
             raise ValueError("yfinance limits 1-minute requests to 7 days.")
-        logger.info(f"yfinance: intraday {ticker} last {days_back}d @ {interval}")
+        logger.info(
+            f"yfinance: intraday {ticker} last {days_back}d @ {interval}"
+        )
         raw = yf.download(
             ticker,
             period=f"{days_back}d",
@@ -203,7 +205,9 @@ class YFinanceCollector:
         loop = asyncio.get_running_loop()
         total = 0
         for ticker in tickers:
-            df = await loop.run_in_executor(None, cls.fetch_daily, ticker, start, end)
+            df = await loop.run_in_executor(
+                None, cls.fetch_daily, ticker, start, end
+            )
             if df.is_empty():
                 logger.warning(f"yfinance returned no data for {ticker}")
                 continue
@@ -211,7 +215,9 @@ class YFinanceCollector:
             ticker_total = 0
             for r in df.iter_rows(named=True):
                 t = r["time"]
-                anchored = t.replace(hour=20, minute=0, second=0, microsecond=0, tzinfo=UTC)
+                anchored = t.replace(
+                    hour=20, minute=0, second=0, microsecond=0, tzinfo=UTC
+                )
                 rows.append(
                     OHLCVRow(
                         time=anchored,

@@ -108,7 +108,9 @@ async def test_arena_cancel(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_divergences_emit_when_perturbations_aggressive(tmp_path: Path) -> None:
+async def test_divergences_emit_when_perturbations_aggressive(
+    tmp_path: Path,
+) -> None:
     """An untrained policy on 3 different seeds is already noisy enough to
     produce divergences over 200 steps. We assert at least one is detected."""
     metadata = ArenaRunMetadata(

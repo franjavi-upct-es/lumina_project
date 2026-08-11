@@ -22,7 +22,9 @@ class AlpacaBroker(BaseBroker):
         from alpaca.trading.client import TradingClient
 
         s = get_settings()
-        self.client = TradingClient(s.ALPACA_API_KEY, s.ALPACA_SECRET_KEY, paper=s.ALPACA_PAPER)
+        self.client = TradingClient(
+            s.ALPACA_API_KEY, s.ALPACA_SECRET_KEY, paper=s.ALPACA_PAPER
+        )
         logger.info(f"AlpacaBroker initialized (paper={s.ALPACA_PAPER})")
 
     async def submit_order(self, ticker, qty, side, client_order_id):

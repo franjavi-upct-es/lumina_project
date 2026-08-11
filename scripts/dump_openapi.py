@@ -22,7 +22,9 @@ from pathlib import Path
 
 from backend.api.main import create_app
 
-DEFAULT_OUT = Path(__file__).resolve().parent.parent / "frontend" / "openapi.json"
+DEFAULT_OUT = (
+    Path(__file__).resolve().parent.parent / "frontend" / "openapi.json"
+)
 
 
 def main() -> None:

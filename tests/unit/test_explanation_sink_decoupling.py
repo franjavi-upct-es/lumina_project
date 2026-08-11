@@ -26,7 +26,11 @@ from backend.cognition.agent.ppo_agent import PPOAgent
 from backend.cognition.agent.uncertainty_gate import UncertaintyGate
 from backend.simulation.arena import runner as runner_module
 from backend.simulation.arena.runner import ArenaRunner
-from backend.simulation.arena.schemas import ArenaRunMetadata, ArenaRunStatus, StepExplanation
+from backend.simulation.arena.schemas import (
+    ArenaRunMetadata,
+    ArenaRunStatus,
+    StepExplanation,
+)
 from backend.simulation.environments.base_env import LuminaTradingEnv
 from backend.simulation.generators.synthetic_data import jump_diffusion_episode
 
@@ -122,7 +126,9 @@ async def test_overflow_drops_are_counted(tmp_path: Path, monkeypatch) -> None:
 
     # Snapshot the dropped counter for this run_id before we start.
     label = str(metadata.run_id)
-    before = runner_module.ARENA_EXPLANATIONS_DROPPED.labels(run_id=label)._value.get()
+    before = runner_module.ARENA_EXPLANATIONS_DROPPED.labels(
+        run_id=label
+    )._value.get()
 
     runner = ArenaRunner(
         run_metadata=metadata,
@@ -139,7 +145,9 @@ async def test_overflow_drops_are_counted(tmp_path: Path, monkeypatch) -> None:
     block.set()
     result = await run_task
 
-    after = runner_module.ARENA_EXPLANATIONS_DROPPED.labels(run_id=label)._value.get()
+    after = runner_module.ARENA_EXPLANATIONS_DROPPED.labels(
+        run_id=label
+    )._value.get()
     assert after - before >= 1, (
         f"expected at least one dropped explanation; counter delta={after - before}"
     )

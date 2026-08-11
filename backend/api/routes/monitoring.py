@@ -19,7 +19,12 @@ from fastapi import APIRouter, Depends, Response
 from loguru import logger
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from backend.api.deps import get_broker, get_kill_switch, get_redis, get_timescale
+from backend.api.deps import (
+    get_broker,
+    get_kill_switch,
+    get_redis,
+    get_timescale,
+)
 from backend.api.schemas import HealthResponse, HealthStatus
 from backend.data_engine.storage.redis_cache import RedisCache
 from backend.data_engine.storage.timescale import TimescaleStore
@@ -83,7 +88,9 @@ async def health(
     }
 
     all_connected = all(
-        c.get("connected", True) for k, c in components.items() if k != "kill_switch"
+        c.get("connected", True)
+        for k, c in components.items()
+        if k != "kill_switch"
     )
     return HealthResponse(
         status=_aggregate_status(all_connected, kill_state),

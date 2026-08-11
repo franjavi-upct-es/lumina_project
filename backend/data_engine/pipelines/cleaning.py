@@ -22,7 +22,9 @@ _ZSCORE_THRESHOLD = 5.0
 _IQR_MULTIPLIER = 3.0
 
 
-def detect_price_outliers(df: pl.DataFrame, method: OutlierMethod = "zscore") -> pl.Series:
+def detect_price_outliers(
+    df: pl.DataFrame, method: OutlierMethod = "zscore"
+) -> pl.Series:
     if df.height < 3:
         return pl.Series("is_outlier", [False] * df.height)
     returns = df["close"].pct_change().fill_null(0.0)
@@ -36,7 +38,9 @@ def detect_price_outliers(df: pl.DataFrame, method: OutlierMethod = "zscore") ->
     q1 = returns.quantile(0.25) or 0.0
     q3 = returns.quantile(0.75) or 0.0
     iqr = q3 - q1
-    return (returns < q1 - _IQR_MULTIPLIER * iqr) | (returns > q3 + _IQR_MULTIPLIER * iqr)
+    return (returns < q1 - _IQR_MULTIPLIER * iqr) | (
+        returns > q3 + _IQR_MULTIPLIER * iqr
+    )
 
 
 def _validate_ohlc_consistency(df: pl.DataFrame) -> pl.DataFrame:
@@ -54,7 +58,9 @@ def clean_ohlcv(df: pl.DataFrame, ticker: str) -> pl.DataFrame:
     df = _validate_ohlc_consistency(df)
     dropped = before - df.height
     if dropped > 0:
-        logger.warning(f"[{ticker}] dropped {dropped} rows failing OHLC consistency")
+        logger.warning(
+            f"[{ticker}] dropped {dropped} rows failing OHLC consistency"
+        )
     if df.height >= 3:
         mask = detect_price_outliers(df, method="zscore")
         n_out = int(mask.sum() or 0)

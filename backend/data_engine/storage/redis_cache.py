@@ -74,10 +74,14 @@ class RedisCache:
     @property
     def client(self) -> aioredis.Redis:
         if self._client is None:
-            raise RuntimeError("RedisCache not connected. Call connect() first.")
+            raise RuntimeError(
+                "RedisCache not connected. Call connect() first."
+            )
         return self._client
 
-    async def set_embedding(self, kind: EmbeddingKind, ticker: str, vec: np.ndarray) -> None:
+    async def set_embedding(
+        self, kind: EmbeddingKind, ticker: str, vec: np.ndarray
+    ) -> None:
         expected_dim = _DIM_MAP[kind]
         if vec.shape != (expected_dim,):
             raise ValueError(
@@ -85,9 +89,13 @@ class RedisCache:
             )
         if vec.dtype != np.float32:
             vec = vec.astype(np.float32)
-        await self.client.set(k_embedding(kind, ticker), vec.tobytes(), ex=_TTL_MAP[kind])
+        await self.client.set(
+            k_embedding(kind, ticker), vec.tobytes(), ex=_TTL_MAP[kind]
+        )
 
-    async def get_embedding(self, kind: EmbeddingKind, ticker: str) -> np.ndarray | None:
+    async def get_embedding(
+        self, kind: EmbeddingKind, ticker: str
+    ) -> np.ndarray | None:
         raw = await self.client.get(k_embedding(kind, ticker))
         if raw is None:
             return None
@@ -111,7 +119,9 @@ class RedisCache:
         await self.client.set(k_tick_latest(ticker), payload, ex=300)
         return await self.client.publish(ch_price(ticker), payload)
 
-    async def subscribe_ticks(self, tickers: list[str]) -> AsyncIterator[tuple[str, dict]]:
+    async def subscribe_ticks(
+        self, tickers: list[str]
+    ) -> AsyncIterator[tuple[str, dict]]:
         pubsub = self.client.pubsub()
         channels = [ch_price(t) for t in tickers]
         await pubsub.subscribe(*channels)
@@ -121,7 +131,9 @@ class RedisCache:
             # ``TimeoutError`` on an idle channel. ``get_message`` returns
             # ``None`` on timeout, so a quiet channel never crashes the stream.
             while True:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=1.0
+                )
                 if msg is None or msg["type"] != "message":
                     continue
                 channel = msg["channel"].decode("utf-8")
@@ -132,15 +144,22 @@ class RedisCache:
             await pubsub.unsubscribe(*channels)
             await pubsub.aclose()
 
-    async def is_duplicate_event(self, content_hash: str, ttl: int = 86400) -> bool:
-        was_set = await self.client.set(k_news_dedupe(content_hash), b"1", ex=ttl, nx=True)
+    async def is_duplicate_event(
+        self, content_hash: str, ttl: int = 86400
+    ) -> bool:
+        was_set = await self.client.set(
+            k_news_dedupe(content_hash), b"1", ex=ttl, nx=True
+        )
         return not bool(was_set)
 
     async def health_check(self) -> dict:
         t0 = time.perf_counter()
         try:
             await self.client.ping()
-            return {"connected": True, "latency_ms": (time.perf_counter() - t0) * 1000}
+            return {
+                "connected": True,
+                "latency_ms": (time.perf_counter() - t0) * 1000,
+            }
         except Exception as exc:
             logger.error(f"RedisCache health check failed: {exc}")
             return {"connected": False, "latency_ms": -1}

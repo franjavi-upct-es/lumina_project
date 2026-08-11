@@ -32,7 +32,10 @@ from pydantic import BaseModel
 
 from backend.config.settings import Settings, get_settings
 from backend.data_engine.storage.redis_cache import RedisCache, get_redis_cache
-from backend.data_engine.storage.timescale import TimescaleStore, get_timescale_store
+from backend.data_engine.storage.timescale import (
+    TimescaleStore,
+    get_timescale_store,
+)
 from backend.execution.broker import factory as broker_factory
 from backend.execution.broker.base import BaseBroker
 from backend.execution.safety.kill_switch import KillSwitch
@@ -98,7 +101,9 @@ def require_api_key(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Server API key is not configured.",
         )
-    if x_api_key is None or not hmac.compare_digest(x_api_key, settings.API_KEY):
+    if x_api_key is None or not hmac.compare_digest(
+        x_api_key, settings.API_KEY
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key",
@@ -136,7 +141,9 @@ async def authorize_websocket(
         await websocket.close(code=1008)
         return False
     if settings.API_KEY:
-        token = websocket.query_params.get("token") or websocket.query_params.get("api_key")
+        token = websocket.query_params.get(
+            "token"
+        ) or websocket.query_params.get("api_key")
         if token is None or not hmac.compare_digest(token, settings.API_KEY):
             await websocket.close(code=1008)
             return False

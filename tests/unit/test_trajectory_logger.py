@@ -83,7 +83,9 @@ def _make_record(traj_id: int, step: int, run_id: Any) -> DecisionRecord:
 async def test_log_decision_persists_to_db(tmp_path: Path) -> None:
     run_id = uuid4()
     ts = _FakeTimescale()
-    logger = TrajectoryLogger(run_id=run_id, artifact_root=tmp_path, timescale=ts)  # type: ignore[arg-type]
+    logger = TrajectoryLogger(
+        run_id=run_id, artifact_root=tmp_path, timescale=ts
+    )  # type: ignore[arg-type]
     rec = _make_record(0, 0, run_id)
     await logger.log_decision(rec, torch.zeros(224))
     await logger.finalize()
@@ -108,7 +110,9 @@ async def test_log_decision_writes_npy_file(tmp_path: Path) -> None:
 async def test_batched_inserts_flush_on_size(tmp_path: Path) -> None:
     run_id = uuid4()
     ts = _FakeTimescale()
-    logger = TrajectoryLogger(run_id=run_id, artifact_root=tmp_path, timescale=ts)  # type: ignore[arg-type]
+    logger = TrajectoryLogger(
+        run_id=run_id, artifact_root=tmp_path, timescale=ts
+    )  # type: ignore[arg-type]
     for i in range(51):
         await logger.log_decision(_make_record(0, i, run_id), torch.zeros(224))
     # Yield to the event loop so the background flusher can act.
@@ -121,7 +125,9 @@ async def test_batched_inserts_flush_on_size(tmp_path: Path) -> None:
 async def test_batched_inserts_flush_on_timer(tmp_path: Path) -> None:
     run_id = uuid4()
     ts = _FakeTimescale()
-    logger = TrajectoryLogger(run_id=run_id, artifact_root=tmp_path, timescale=ts)  # type: ignore[arg-type]
+    logger = TrajectoryLogger(
+        run_id=run_id, artifact_root=tmp_path, timescale=ts
+    )  # type: ignore[arg-type]
     for i in range(5):
         await logger.log_decision(_make_record(0, i, run_id), torch.zeros(224))
     await asyncio.sleep(2.5)
@@ -136,7 +142,9 @@ async def test_update_realized_reward(tmp_path: Path) -> None:
     captured_updates: list[tuple[str, float, Any]] = []
 
     class _RewardConn:
-        async def execute(self, query: str, reward: float, record_id: Any) -> None:
+        async def execute(
+            self, query: str, reward: float, record_id: Any
+        ) -> None:
             captured_updates.append((query, reward, record_id))
 
         async def executemany(self, *_args: Any, **_kw: Any) -> None:
@@ -153,9 +161,13 @@ async def test_update_realized_reward(tmp_path: Path) -> None:
 
             return _Ctx()
 
-    logger = TrajectoryLogger(run_id=run_id, artifact_root=tmp_path, timescale=_RewardTimescale())  # type: ignore[arg-type]
+    logger = TrajectoryLogger(
+        run_id=run_id, artifact_root=tmp_path, timescale=_RewardTimescale()
+    )  # type: ignore[arg-type]
     rec = _make_record(0, 0, run_id)
     final = await logger.log_decision(rec, torch.zeros(224))
     await logger.update_realized_reward(final.record_id, 0.42)
     await logger.finalize()
-    assert any(round(reward, 4) == 0.42 for _q, reward, _rid in captured_updates)
+    assert any(
+        round(reward, 4) == 0.42 for _q, reward, _rid in captured_updates
+    )

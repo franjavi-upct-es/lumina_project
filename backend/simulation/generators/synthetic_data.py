@@ -70,11 +70,16 @@ def jump_diffusion_episode(
     return _build_episode(prices, log_returns, rng)
 
 
-def _build_episode(prices: np.ndarray, log_returns: np.ndarray, rng: np.random.Generator) -> dict:
+def _build_episode(
+    prices: np.ndarray, log_returns: np.ndarray, rng: np.random.Generator
+) -> dict:
     n = len(prices)
     return {
         "prices": prices.astype(np.float32),
-        "market_states": rng.standard_normal((n, NEXUS_OUTPUT_DIM)).astype(np.float32) * 0.1,
+        "market_states": rng.standard_normal((n, NEXUS_OUTPUT_DIM)).astype(
+            np.float32
+        )
+        * 0.1,
         "volatility": np.abs(log_returns).astype(np.float32),
         "uncertainties": rng.uniform(0.1, 0.4, n).astype(np.float32),
         "synthetic": True,

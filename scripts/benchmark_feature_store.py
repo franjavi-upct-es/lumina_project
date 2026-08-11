@@ -25,7 +25,12 @@ import time
 import numpy as np
 from loguru import logger
 
-from backend.config.constants import DIM_GRAPH, DIM_PRICE, DIM_SEMANTIC, TARGET_TICKERS
+from backend.config.constants import (
+    DIM_GRAPH,
+    DIM_PRICE,
+    DIM_SEMANTIC,
+    TARGET_TICKERS,
+)
 from backend.config.logging import configure_logging
 from backend.data_engine.storage.redis_cache import get_redis_cache
 from backend.feature_store.client import FeatureStoreClient
@@ -47,13 +52,17 @@ def _pctiles(latencies_ms: list[float]) -> tuple[float, float, float]:
 async def _populate(redis, tickers: list[str]) -> None:
     rng = np.random.default_rng(0)
     for t in tickers:
-        await redis.set_embedding("price", t, rng.standard_normal(DIM_PRICE).astype(np.float32))
+        await redis.set_embedding(
+            "price", t, rng.standard_normal(DIM_PRICE).astype(np.float32)
+        )
         await redis.set_embedding(
             "semantic",
             t,
             rng.standard_normal(DIM_SEMANTIC).astype(np.float32),
         )
-        await redis.set_embedding("graph", t, rng.standard_normal(DIM_GRAPH).astype(np.float32))
+        await redis.set_embedding(
+            "graph", t, rng.standard_normal(DIM_GRAPH).astype(np.float32)
+        )
 
 
 async def _benchmark() -> int:
@@ -71,7 +80,9 @@ async def _benchmark() -> int:
         await client.get_bundle(tickers[0])
         bundle_latencies.append((time.perf_counter() - t0) * 1000.0)
     p50, p95, p99 = _pctiles(bundle_latencies)
-    logger.info(f"get_bundle: p50={p50:.3f}ms  p95={p95:.3f}ms  p99={p99:.3f}ms")
+    logger.info(
+        f"get_bundle: p50={p50:.3f}ms  p95={p95:.3f}ms  p99={p99:.3f}ms"
+    )
 
     # Universe MGET -----------------------------------------------------
     mget_latencies: list[float] = []
@@ -80,14 +91,20 @@ async def _benchmark() -> int:
         await client.mget_embeddings("price_emb", tickers)
         mget_latencies.append((time.perf_counter() - t0) * 1000.0)
     m50, m95, m99 = _pctiles(mget_latencies)
-    logger.info(f"mget:       p50={m50:.3f}ms  p95={m95:.3f}ms  p99={m99:.3f}ms")
+    logger.info(
+        f"mget:       p50={m50:.3f}ms  p95={m95:.3f}ms  p99={m99:.3f}ms"
+    )
 
     exit_code = 0
     if p99 > _BUDGET_BUNDLE_P99_MS:
-        logger.error(f"get_bundle p99 {p99:.2f}ms exceeds budget {_BUDGET_BUNDLE_P99_MS}ms")
+        logger.error(
+            f"get_bundle p99 {p99:.2f}ms exceeds budget {_BUDGET_BUNDLE_P99_MS}ms"
+        )
         exit_code = 1
     if m99 > _BUDGET_MGET_P99_MS:
-        logger.error(f"mget p99 {m99:.2f}ms exceeds budget {_BUDGET_MGET_P99_MS}ms")
+        logger.error(
+            f"mget p99 {m99:.2f}ms exceeds budget {_BUDGET_MGET_P99_MS}ms"
+        )
         exit_code = 1
     await redis.disconnect()
     return exit_code

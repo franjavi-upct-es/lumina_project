@@ -107,8 +107,12 @@ def test_sub_threshold_sharpe_delta_no_emit() -> None:
 def test_pending_step_indices_tracks_buffer() -> None:
     run_id = uuid4()
     analyzer = DivergenceAnalyzer(n_trajectories=2)
-    analyzer.ingest_step(0, datetime.now(UTC), {0: _rec(0, run_id, [0.1, 0, 0, 0])})
-    analyzer.ingest_step(1, datetime.now(UTC), {0: _rec(0, run_id, [0.1, 0, 0, 0])})
+    analyzer.ingest_step(
+        0, datetime.now(UTC), {0: _rec(0, run_id, [0.1, 0, 0, 0])}
+    )
+    analyzer.ingest_step(
+        1, datetime.now(UTC), {0: _rec(0, run_id, [0.1, 0, 0, 0])}
+    )
     assert analyzer.pending_step_indices() == [0, 1]
 
 

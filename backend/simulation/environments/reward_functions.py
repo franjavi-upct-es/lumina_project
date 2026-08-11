@@ -87,5 +87,7 @@ class IncrementalSortino:
         prev_mean = self._mean
         self._mean = (1.0 - self.eta) * self._mean + self.eta * r
         if r < prev_mean:
-            self._down_var = (1.0 - self.eta) * (self._down_var + self.eta * (r - prev_mean) ** 2)
+            self._down_var = (1.0 - self.eta) * (
+                self._down_var + self.eta * (r - prev_mean) ** 2
+            )
         return self._mean / np.sqrt(self._down_var + self.eps)

@@ -82,7 +82,9 @@ class TrajectoryLogger:
         absolute_path.parent.mkdir(parents=True, exist_ok=True)
         _save_npy_sync(absolute_path, super_state.detach().cpu().numpy())
 
-        final_record = record.model_copy(update={"state_artifact_path": relative_path})
+        final_record = record.model_copy(
+            update={"state_artifact_path": relative_path}
+        )
 
         async with self._pending_lock:
             self._pending.append(final_record)
@@ -90,7 +92,9 @@ class TrajectoryLogger:
                 self._flush_event.set()
         return final_record
 
-    async def update_realized_reward(self, record_id: UUID, reward: float) -> None:
+    async def update_realized_reward(
+        self, record_id: UUID, reward: float
+    ) -> None:
         """Patch the reward column of a previously-logged decision."""
         if self._timescale is None:
             return
@@ -115,7 +119,9 @@ class TrajectoryLogger:
         try:
             while not self._stop_event.is_set():
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._flush_event.wait(), timeout=_FLUSH_INTERVAL_S)
+                    await asyncio.wait_for(
+                        self._flush_event.wait(), timeout=_FLUSH_INTERVAL_S
+                    )
                 self._flush_event.clear()
                 await self._flush_once()
         except Exception:
@@ -200,7 +206,11 @@ def _append_jsonl_sync(path: Path, batch: list[DecisionRecord]) -> None:
     """Synchronous append writer for use inside ``asyncio.to_thread``."""
     with path.open("a", encoding="utf-8") as fh:
         for record in batch:
-            fh.write(json.dumps(record.model_dump(mode="json"), default=_json_fallback))
+            fh.write(
+                json.dumps(
+                    record.model_dump(mode="json"), default=_json_fallback
+                )
+            )
             fh.write("\n")
 
 
@@ -209,4 +219,6 @@ def _json_fallback(value: object) -> str:
         return str(value)
     if isinstance(value, datetime):
         return value.isoformat()
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+    raise TypeError(
+        f"Object of type {type(value).__name__} is not JSON serializable"
+    )

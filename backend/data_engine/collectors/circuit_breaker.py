@@ -22,7 +22,9 @@ class CircuitBreaker:
         self._task: asyncio.Task | None = None
 
     async def start(self) -> None:
-        self._task = asyncio.create_task(self._monitor_loop(), name="circuit_breaker")
+        self._task = asyncio.create_task(
+            self._monitor_loop(), name="circuit_breaker"
+        )
 
     async def stop(self) -> None:
         if self._task:

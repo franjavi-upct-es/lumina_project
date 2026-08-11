@@ -67,7 +67,9 @@ class CongestionControlMiddleware(BaseHTTPMiddleware):
             logger.warning("Congestion control engaged: rejecting request")
             return JSONResponse(
                 status_code=429,
-                content={"detail": "Too many concurrent requests. Please try again later."},
+                content={
+                    "detail": "Too many concurrent requests. Please try again later."
+                },
             )
         async with self.semaphore:
             return await call_next(request)

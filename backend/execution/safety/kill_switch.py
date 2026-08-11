@@ -45,7 +45,9 @@ from prometheus_client import Counter, Gauge
 
 from backend.data_engine.storage.redis_cache import RedisCache
 
-KILL_SWITCH_GAUGE = Gauge("kill_switch_state_numeric", "0=normal, 1=close_only, 2=liquidate")
+KILL_SWITCH_GAUGE = Gauge(
+    "kill_switch_state_numeric", "0=normal, 1=close_only, 2=liquidate"
+)
 KILL_SWITCH_TRIPS = Counter(
     "kill_switch_trips_total", "Kill switch activations", labelnames=("state",)
 )
@@ -214,7 +216,9 @@ class LocalKillSwitchListener:
         await self._sync_from_redis()
         # Subscribe in a background task.
         self._stopping = False
-        self._task = asyncio.create_task(self._listen(), name="kill_switch_listener")
+        self._task = asyncio.create_task(
+            self._listen(), name="kill_switch_listener"
+        )
         logger.info("LocalKillSwitchListener started")
 
     async def stop(self) -> None:
@@ -258,7 +262,9 @@ class LocalKillSwitchListener:
                 # timeout, letting an idle channel sit quietly, and the 1 s
                 # poll keeps ``_stopping`` responsive.
                 while not self._stopping:
-                    msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    msg = await pubsub.get_message(
+                        ignore_subscribe_messages=True, timeout=1.0
+                    )
                     if msg is None or msg.get("type") != "message":
                         continue
                     raw = msg.get("data")
@@ -267,7 +273,9 @@ class LocalKillSwitchListener:
                     try:
                         state = KillSwitchState(raw)
                     except ValueError:
-                        logger.warning(f"Ignoring unknown kill-switch event: {raw!r}")
+                        logger.warning(
+                            f"Ignoring unknown kill-switch event: {raw!r}"
+                        )
                         continue
                     self._apply(state)
                 await pubsub.unsubscribe(_CHANNEL)
@@ -277,7 +285,9 @@ class LocalKillSwitchListener:
             except Exception as exc:
                 if self._stopping:
                     break
-                logger.error(f"Kill-switch listener crashed; reconnecting: {exc}")
+                logger.error(
+                    f"Kill-switch listener crashed; reconnecting: {exc}"
+                )
                 await asyncio.sleep(backoff_s)
                 # Cap the backoff at 5 s so a long Redis outage doesn't
                 # bury the listener.

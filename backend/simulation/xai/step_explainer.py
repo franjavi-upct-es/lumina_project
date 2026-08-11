@@ -46,8 +46,16 @@ def format_decision(
         f"conf={record.confidence:.2f}  unc={record.uncertainty:.2f}"
     )
 
-    vsn_top = record.attribution.tft_vsn_top[0] if record.attribution.tft_vsn_top else None
-    gat_top = record.attribution.gat_edges_top[0] if record.attribution.gat_edges_top else None
+    vsn_top = (
+        record.attribution.tft_vsn_top[0]
+        if record.attribution.tft_vsn_top
+        else None
+    )
+    gat_top = (
+        record.attribution.gat_edges_top[0]
+        if record.attribution.gat_edges_top
+        else None
+    )
     why_left = (
         f"{vsn_top.feature} {vsn_top.state} (w={vsn_top.weight:.2f})"
         if vsn_top is not None
@@ -80,7 +88,9 @@ def format_decision(
         )
 
     tags = _build_tags(record)
-    return StepExplanation(record_id=record.record_id, text="\n".join(lines), tags=tags)
+    return StepExplanation(
+        record_id=record.record_id, text="\n".join(lines), tags=tags
+    )
 
 
 # ----------------------------------------------------------------------
@@ -90,7 +100,9 @@ def _action_size_pct(action_vector: list[float]) -> int:
     return round(min(100.0, max(0.0, norm * 100.0)))
 
 
-def _peer_action_kind(divergence: DivergencePoint, peer_trajectory_id: int) -> str:
+def _peer_action_kind(
+    divergence: DivergencePoint, peer_trajectory_id: int
+) -> str:
     """Sketch the peer's action sign for the VS: line.
 
     We don't carry the peer's ``ActionKind`` in the divergence record,

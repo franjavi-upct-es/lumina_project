@@ -53,7 +53,10 @@ from backend.data_engine.storage.redis_cache import (
     RedisCache,
 )
 from backend.data_engine.storage.timescale import TimescaleStore
-from backend.perception.temporal.preprocessor import _MARKET_CAP_TIER, get_sector_one_hot
+from backend.perception.temporal.preprocessor import (
+    _MARKET_CAP_TIER,
+    get_sector_one_hot,
+)
 
 # Number of trading days to use in the correlation window.
 _CORR_WINDOW_DAYS: int = 60
@@ -109,10 +112,14 @@ async def _fetch_close_matrix(
     inside the correlation computation.
     """
     end = as_of
-    start = as_of - timedelta(days=_CORR_WINDOW_DAYS * 2)  # generous to allow weekends/holidays
+    start = as_of - timedelta(
+        days=_CORR_WINDOW_DAYS * 2
+    )  # generous to allow weekends/holidays
     per_ticker: dict[str, np.ndarray] = {}
     for ticker in tickers:
-        df: pl.DataFrame = await store.get_historical_window(ticker, start, end, freq="1d")
+        df: pl.DataFrame = await store.get_historical_window(
+            ticker, start, end, freq="1d"
+        )
         if df.height < _CORR_WINDOW_DAYS // 2:
             continue
         closes = df.select("close").to_numpy().squeeze(-1).astype(np.float64)
@@ -141,14 +148,20 @@ def _build_node_features(
         market_cap = _FALLBACK_MARKET_CAP_USD.get(ticker.upper(), 1e9)
         features[i, NUM_SECTORS] = math.log10(market_cap) / 13.0  # ~[0, 1]
         ticker_ret = returns[:, i]
-        features[i, NUM_SECTORS + 1] = float(np.std(ticker_ret) * math.sqrt(252))
+        features[i, NUM_SECTORS + 1] = float(
+            np.std(ticker_ret) * math.sqrt(252)
+        )
         if spy_returns is not None and len(spy_returns) == len(ticker_ret):
             var_spy = float(np.var(spy_returns))
             cov = float(np.cov(ticker_ret, spy_returns, ddof=0)[0, 1])
-            features[i, NUM_SECTORS + 2] = cov / var_spy if var_spy > 1e-12 else 0.0
+            features[i, NUM_SECTORS + 2] = (
+                cov / var_spy if var_spy > 1e-12 else 0.0
+            )
         # Channel NUM_SECTORS + 3: market-cap tier mirror (redundant with above
         # but kept for backward compatibility with the preprocessor signature).
-        features[i, NUM_SECTORS + 3] = _MARKET_CAP_TIER.get(ticker.upper(), 1) / 4.0
+        features[i, NUM_SECTORS + 3] = (
+            _MARKET_CAP_TIER.get(ticker.upper(), 1) / 4.0
+        )
     return features
 
 
@@ -182,7 +195,9 @@ def _build_edges(
                 edges_dict[(i, j)] = [r, abs(r), 0.0, max(r, 0.0)]
 
     if not edges_dict:
-        return np.zeros((2, 0), dtype=np.int64), np.zeros((0, 4), dtype=np.float32)
+        return np.zeros((2, 0), dtype=np.int64), np.zeros(
+            (0, 4), dtype=np.float32
+        )
 
     edge_pairs = np.array(list(edges_dict.keys()), dtype=np.int64).T  # (2, E)
     edge_attrs = np.array(list(edges_dict.values()), dtype=np.float32)  # (E, 4)

@@ -29,61 +29,80 @@ from loguru import logger
 
 from backend.api.deps import get_broker
 from backend.api.middleware import ObservabilityMiddleware
-from backend.api.routes import agent, arena, backtest, data, monitoring, portfolio, risk
+from backend.api.routes import (
+    agent,
+    arena,
+    backtest,
+    data,
+    monitoring,
+    portfolio,
+    risk,
+)
 from backend.config.constants import API_VERSION, TARGET_TICKERS
 from backend.config.logging import configure_logging
 from backend.config.settings import get_settings
 from backend.data_engine.collectors.yfinance_collector import YFinanceCollector
 from backend.data_engine.storage.redis_cache import get_redis_cache
-from backend.data_engine.storage.timescale import get_timescale_store
+from backend.data_engine.storage.timescale import (
+    TimescaleStore,
+    get_timescale_store,
+)
+from backend.execution.broker.base import BaseBroker
 from backend.execution.safety.kill_switch import LocalKillSwitchListener
 
-_KILL_SWITCH_LISTENER: LocalKillSwitchListener | None = None
-_BG_TASKS: list[asyncio.Task] = []
 
-
-async def _auto_backfill_task(ts):
+async def _auto_backfill_task(ts: TimescaleStore) -> None:
     """Auto-download yfinance data to ensure the database is ready for users."""
     try:
-        # Give the API a few seconds to start up
         await asyncio.sleep(5)
-        # We just check SPY. If it's missing recent data, we backfill.
         end = datetime.now(UTC)
         start = end - timedelta(days=30)
         df = await ts.get_historical_window("SPY", start, end, freq="1d")
         if df.height < 5:
-            logger.info("Database appears empty or sparse. Starting automatic yfinance backfill...")
+            logger.info(
+                "Database is sparse; starting the opted-in yfinance backfill"
+            )
             await YFinanceCollector.backfill_to_timescale(
                 ts, list(TARGET_TICKERS), start.date(), end.date()
             )
             logger.success("Automatic backfill complete.")
     except asyncio.CancelledError:
-        pass
-    except Exception as e:
-        logger.error(f"Auto-backfill task failed: {e}")
+        raise
+    except Exception:
+        logger.exception("Automatic backfill failed")
 
 
-async def _portfolio_logger_task(ts):
-    """Continuously record portfolio equity to TimescaleDB for the Dashboard history."""
-    try:
-        broker = get_broker()  # Get the singleton
-        while True:
+async def _portfolio_logger_task(
+    ts: TimescaleStore,
+    broker: BaseBroker,
+    *,
+    interval_seconds: float,
+) -> None:
+    """Persist equity snapshots while surviving transient dependency failures."""
+    retry_seconds = min(interval_seconds, 5.0)
+    while True:
+        try:
             account = await broker.get_account()
-            await ts.insert_portfolio_record(datetime.now(UTC), account.equity, account.cash)
-            # Log every minute
-            await asyncio.sleep(60)
-    except asyncio.CancelledError:
-        pass
-    except Exception as e:
-        logger.error(f"Portfolio logger task failed: {e}")
+            await ts.insert_portfolio_record(
+                datetime.now(UTC), account.equity, account.cash
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "Portfolio snapshot failed; retrying in {:.1f}s",
+                retry_seconds,
+            )
+            await asyncio.sleep(retry_seconds)
+            continue
+        await asyncio.sleep(interval_seconds)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Startup → yield → shutdown."""
-    global _KILL_SWITCH_LISTENER
-
     configure_logging()
+    settings = get_settings()
     redis = get_redis_cache()
     ts = get_timescale_store()
     await redis.connect()
@@ -91,25 +110,30 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     # Start the in-process kill-switch listener. This must happen AFTER
     # Redis is connected.
-    _KILL_SWITCH_LISTENER = LocalKillSwitchListener(redis)
-    await _KILL_SWITCH_LISTENER.start()
+    kill_switch_listener = LocalKillSwitchListener(redis)
+    await kill_switch_listener.start()
 
-    # Start background tasks
-    _BG_TASKS.append(asyncio.create_task(_auto_backfill_task(ts)))
-    _BG_TASKS.append(asyncio.create_task(_portfolio_logger_task(ts)))
+    tasks: list[asyncio.Task[None]] = []
+    if settings.AUTO_BACKFILL_ON_STARTUP:
+        tasks.append(asyncio.create_task(_auto_backfill_task(ts)))
+    tasks.append(
+        asyncio.create_task(
+            _portfolio_logger_task(
+                ts,
+                get_broker(settings),
+                interval_seconds=settings.PORTFOLIO_LOG_INTERVAL_SECONDS,
+            )
+        )
+    )
 
     logger.info("Lumina V3 API started")
     try:
         yield
     finally:
-        for t in _BG_TASKS:
-            t.cancel()
-        if _BG_TASKS:
-            await asyncio.gather(*_BG_TASKS, return_exceptions=True)
-
-        if _KILL_SWITCH_LISTENER is not None:
-            await _KILL_SWITCH_LISTENER.stop()
-            _KILL_SWITCH_LISTENER = None
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await kill_switch_listener.stop()
         await redis.disconnect()
         await ts.disconnect()
         logger.info("Lumina V3 API stopped")

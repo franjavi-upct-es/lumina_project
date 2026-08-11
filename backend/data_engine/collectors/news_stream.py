@@ -22,16 +22,21 @@ from backend.data_engine.storage.redis_cache import RedisCache
 NEWS_ARTICLES_COLLECTED = Counter(
     "news_articles_collected_total", "Articles fetched", labelnames=("source",)
 )
-NEWS_ARTICLES_PUBLISHED = Counter("news_articles_published_total", "Articles passing the filter")
+NEWS_ARTICLES_PUBLISHED = Counter(
+    "news_articles_published_total", "Articles passing the filter"
+)
 
 _CURSOR_KEY = "news:cursor:newsapi"
 _TICKER_PATTERNS = {
-    t: re.compile(rf"(?:^|\W)\$?{re.escape(t)}(?:\W|$)", re.IGNORECASE) for t in TARGET_TICKERS
+    t: re.compile(rf"(?:^|\W)\$?{re.escape(t)}(?:\W|$)", re.IGNORECASE)
+    for t in TARGET_TICKERS
 }
 
 
 class NewsCollector:
-    def __init__(self, redis: RedisCache, circuit_breaker: CircuitBreaker | None = None) -> None:
+    def __init__(
+        self, redis: RedisCache, circuit_breaker: CircuitBreaker | None = None
+    ) -> None:
         self._redis = redis
         self._cb = circuit_breaker
         self._settings = get_settings()
@@ -84,7 +89,9 @@ class NewsCollector:
             if not published_raw:
                 continue
             try:
-                published = datetime.fromisoformat(published_raw.replace("Z", "+00:00"))
+                published = datetime.fromisoformat(
+                    published_raw.replace("Z", "+00:00")
+                )
             except ValueError:
                 continue
             if published <= since:
@@ -101,7 +108,9 @@ class NewsCollector:
         headline = art.get("title") or ""
         body = art.get("description") or art.get("content") or ""
         full_text = f"{headline} {body}"
-        matched = [t for t, pat in _TICKER_PATTERNS.items() if pat.search(full_text)]
+        matched = [
+            t for t, pat in _TICKER_PATTERNS.items() if pat.search(full_text)
+        ]
         if not matched:
             return
         payload = {
@@ -112,7 +121,9 @@ class NewsCollector:
             "published_at": published.isoformat(),
             "tickers": matched,
         }
-        await self._redis.client.publish("channel:news.global", json.dumps(payload, default=str))
+        await self._redis.client.publish(
+            "channel:news.global", json.dumps(payload, default=str)
+        )
         NEWS_ARTICLES_PUBLISHED.inc()
 
     async def _get_cursor(self) -> datetime:
@@ -134,7 +145,9 @@ async def _amain() -> None:
     configure_logging()
     settings = get_settings()
     if not settings.NEWSAPI_KEY:
-        raise RuntimeError("NEWSAPI_KEY is required for LUMINA_SERVICE_MODE=news_collector")
+        raise RuntimeError(
+            "NEWSAPI_KEY is required for LUMINA_SERVICE_MODE=news_collector"
+        )
 
     redis = RedisCache()
     await redis.connect()
@@ -143,7 +156,9 @@ async def _amain() -> None:
     collector = NewsCollector(redis, circuit_breaker=circuit_breaker)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, lambda: asyncio.create_task(collector.stop()))
+        loop.add_signal_handler(
+            sig, lambda: asyncio.create_task(collector.stop())
+        )
     try:
         await collector.run()
     finally:

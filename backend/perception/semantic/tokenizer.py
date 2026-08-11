@@ -38,7 +38,9 @@ def get_tokenizer() -> PreTrainedTokenizerBase:
     return _TOKENIZER
 
 
-def encode(text: str, max_len: int = _DEFAULT_MAX_LEN) -> dict[str, torch.Tensor]:
+def encode(
+    text: str, max_len: int = _DEFAULT_MAX_LEN
+) -> dict[str, torch.Tensor]:
     """Tokenise a single string. Always returns padded length ``max_len``.
 
     The result has shape (1, max_len) for both ``input_ids`` and
@@ -53,11 +55,16 @@ def encode(text: str, max_len: int = _DEFAULT_MAX_LEN) -> dict[str, torch.Tensor
         max_length=max_len,
         return_tensors="pt",
     )
-    return {"input_ids": enc["input_ids"], "attention_mask": enc["attention_mask"]}
+    return {
+        "input_ids": enc["input_ids"],
+        "attention_mask": enc["attention_mask"],
+    }
 
 
 @lru_cache(maxsize=4096)
-def _encode_cached_tuple(text: str, max_len: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
+def _encode_cached_tuple(
+    text: str, max_len: int
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """LRU-cached version returning *tuples* (hashable, picklable).
 
     The functools LRU cache cannot store torch.Tensors directly because
@@ -70,7 +77,9 @@ def _encode_cached_tuple(text: str, max_len: int) -> tuple[tuple[int, ...], tupl
     return tuple(enc["input_ids"]), tuple(enc["attention_mask"])
 
 
-def encode_cached(text: str, max_len: int = _DEFAULT_MAX_LEN) -> dict[str, torch.Tensor]:
+def encode_cached(
+    text: str, max_len: int = _DEFAULT_MAX_LEN
+) -> dict[str, torch.Tensor]:
     """Cached single-string encoder. Same shape as :func:`encode`."""
     ids, mask = _encode_cached_tuple(text, max_len)
     return {
@@ -79,7 +88,9 @@ def encode_cached(text: str, max_len: int = _DEFAULT_MAX_LEN) -> dict[str, torch
     }
 
 
-def encode_batch(texts: list[str], max_len: int = _DEFAULT_MAX_LEN) -> dict[str, torch.Tensor]:
+def encode_batch(
+    texts: list[str], max_len: int = _DEFAULT_MAX_LEN
+) -> dict[str, torch.Tensor]:
     """Batch tokenise. Shape (B, max_len) for both outputs.
 
     We do not cache here — batch identity is unlikely to repeat. For
@@ -94,4 +105,7 @@ def encode_batch(texts: list[str], max_len: int = _DEFAULT_MAX_LEN) -> dict[str,
         max_length=max_len,
         return_tensors="pt",
     )
-    return {"input_ids": enc["input_ids"], "attention_mask": enc["attention_mask"]}
+    return {
+        "input_ids": enc["input_ids"],
+        "attention_mask": enc["attention_mask"],
+    }

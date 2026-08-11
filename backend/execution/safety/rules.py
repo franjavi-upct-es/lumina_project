@@ -81,7 +81,10 @@ def rule_kill_switch(ctx: SafetyContext) -> tuple[bool, str]:
         # Allow only if |new position| < |current position|
         new_dir = float(ctx.proposed_action[0])
         if abs(new_dir) > abs(ctx.current_position):
-            return False, "Kill switch CLOSE_ONLY: position increases not allowed"
+            return (
+                False,
+                "Kill switch CLOSE_ONLY: position increases not allowed",
+            )
     return True, ""
 
 
@@ -98,7 +101,10 @@ def rule_max_drawdown(ctx: SafetyContext) -> tuple[bool, str]:
 def rule_uncertainty(ctx: SafetyContext) -> tuple[bool, str]:
     """Belt-and-suspenders uncertainty veto on top of the gate."""
     if ctx.uncertainty > ctx.uncertainty_threshold:
-        return False, f"Uncertainty {ctx.uncertainty:.3f} > {ctx.uncertainty_threshold}"
+        return (
+            False,
+            f"Uncertainty {ctx.uncertainty:.3f} > {ctx.uncertainty_threshold}",
+        )
     return True, ""
 
 
@@ -138,7 +144,10 @@ def rule_size_cap(ctx: SafetyContext) -> tuple[bool, str]:
     size_raw = float(ctx.proposed_action[2])
     size_factor = (size_raw + 1.0) * 0.5
     if size_factor > ctx.max_size_per_trade + 1e-6:
-        return False, f"Size factor {size_factor:.3f} > {ctx.max_size_per_trade}"
+        return (
+            False,
+            f"Size factor {size_factor:.3f} > {ctx.max_size_per_trade}",
+        )
     return True, ""
 
 

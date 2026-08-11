@@ -32,7 +32,9 @@ def _make_window(n: int, close_seq: list[float] | None = None) -> pl.DataFrame:
     """Build a (n,)-row OHLCV DataFrame for testing."""
     base = datetime(2026, 1, 1, 9, 30, tzinfo=UTC)
     times = [base + timedelta(minutes=i) for i in range(n)]
-    close = close_seq if close_seq is not None else [100.0 + i for i in range(n)]
+    close = (
+        close_seq if close_seq is not None else [100.0 + i for i in range(n)]
+    )
     return pl.DataFrame(
         {
             "time": times,

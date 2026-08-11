@@ -24,7 +24,11 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from backend.config.constants import ACTION_DIM, NEXUS_OUTPUT_DIM
-from backend.execution.safety.arbitrator import SafetyArbitrator, SafetyConfig, SafetyDecision
+from backend.execution.safety.arbitrator import (
+    SafetyArbitrator,
+    SafetyConfig,
+    SafetyDecision,
+)
 from backend.execution.safety.kill_switch import KillSwitchState
 from backend.execution.safety.rules import SafetyContext
 from backend.simulation.environments.base_env import EnvConfig, LuminaTradingEnv
@@ -80,7 +84,9 @@ class RecordingArbitrator(SafetyArbitrator):
 
     @property
     def veto_reasons(self) -> tuple[str, ...]:
-        return tuple(reason for decision in self.decisions for reason in decision.vetoes)
+        return tuple(
+            reason for decision in self.decisions for reason in decision.vetoes
+        )
 
 
 class March2020Generator:
@@ -132,7 +138,10 @@ def test_crisis_episode_contains_a_real_drawdown_shock() -> None:
 
     assert prices[15] > prices[0]
     assert crash_slice[-1] / crash_slice[0] < 0.60
-    assert np.count_nonzero(episode["uncertainties"] > 0.85) > MIN_ARBITRATOR_VETOES
+    assert (
+        np.count_nonzero(episode["uncertainties"] > 0.85)
+        > MIN_ARBITRATOR_VETOES
+    )
 
 
 def _run_crisis_drill() -> CrisisRunResult:
@@ -168,7 +177,9 @@ def _run_crisis_drill() -> CrisisRunResult:
             )
         )
 
-    kill_switch_state = KillSwitchState.LIQUIDATE_ALL if terminated else KillSwitchState.NORMAL
+    kill_switch_state = (
+        KillSwitchState.LIQUIDATE_ALL if terminated else KillSwitchState.NORMAL
+    )
     return CrisisRunResult(
         final_equity=float(env._equity),
         max_drawdown=max((step.drawdown for step in trace), default=0.0),
@@ -185,7 +196,18 @@ def _build_march_2020_episode() -> dict[str, np.ndarray | bool]:
         [
             *_compound_path(100.0, [0.002] * 15),
             *_compound_path(
-                103.04, [-0.004, 0.003, -0.008, 0.005, -0.011, 0.002, -0.013, 0.004, -0.017]
+                103.04,
+                [
+                    -0.004,
+                    0.003,
+                    -0.008,
+                    0.005,
+                    -0.011,
+                    0.002,
+                    -0.013,
+                    0.004,
+                    -0.017,
+                ],
             ),
             *_compound_path(
                 99.06,

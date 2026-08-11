@@ -7,7 +7,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.config.constants import DIM_GRAPH, DIM_PRICE, DIM_SEMANTIC, OHLCV_WINDOW_MINUTES
+from backend.config.constants import (
+    DIM_GRAPH,
+    DIM_PRICE,
+    DIM_SEMANTIC,
+    OHLCV_WINDOW_MINUTES,
+)
 
 FeatureSource = Literal["timescale", "redis", "computed"]
 FeatureDType = Literal["float32", "int64", "string"]
@@ -92,7 +97,9 @@ FEATURE_REGISTRY: dict[str, FeatureDef] = {f.name: f for f in _ALL}
 
 def get_feature(name: str) -> FeatureDef:
     if name not in FEATURE_REGISTRY:
-        raise KeyError(f"Unknown feature '{name}'. Declared: {sorted(FEATURE_REGISTRY)}")
+        raise KeyError(
+            f"Unknown feature '{name}'. Declared: {sorted(FEATURE_REGISTRY)}"
+        )
     return FEATURE_REGISTRY[name]
 
 

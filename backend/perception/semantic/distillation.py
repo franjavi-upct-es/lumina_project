@@ -13,7 +13,10 @@ from loguru import logger
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from backend.perception.semantic.distilled_llm import DistilledFinancialEncoder, load_teacher
+from backend.perception.semantic.distilled_llm import (
+    DistilledFinancialEncoder,
+    load_teacher,
+)
 
 
 class DistillationTrainer:
@@ -36,8 +39,14 @@ class DistillationTrainer:
         self.device = device
         self.ckpt_dir = checkpoint_dir
         self.ckpt_dir.mkdir(parents=True, exist_ok=True)
-        self.alpha_mse, self.alpha_cos, self.alpha_task = alpha_mse, alpha_cos, alpha_task
-        self.task_head = nn.Linear(student.to_embedding.out_features, 3).to(device)
+        self.alpha_mse, self.alpha_cos, self.alpha_task = (
+            alpha_mse,
+            alpha_cos,
+            alpha_task,
+        )
+        self.task_head = nn.Linear(student.to_embedding.out_features, 3).to(
+            device
+        )
         self.optim = torch.optim.AdamW(
             list(student.parameters()) + list(self.task_head.parameters()),
             lr=lr,
@@ -55,7 +64,11 @@ class DistillationTrainer:
         loss_mse = F.mse_loss(s_teacher_proj, t_pooled)
         loss_cos = 1.0 - F.cosine_similarity(s_teacher_proj, t_pooled).mean()
         loss_task = F.cross_entropy(self.task_head(s_emb), labels)
-        return self.alpha_mse * loss_mse + self.alpha_cos * loss_cos + self.alpha_task * loss_task
+        return (
+            self.alpha_mse * loss_mse
+            + self.alpha_cos * loss_cos
+            + self.alpha_task * loss_task
+        )
 
     def fit(self, epochs: int = 10) -> None:
         mlflow.set_experiment("semantic_distillation")
@@ -68,7 +81,9 @@ class DistillationTrainer:
                     self.optim.zero_grad()
                     loss = self._step(batch)
                     loss.backward()
-                    torch.nn.utils.clip_grad_norm_(self.student.parameters(), 1.0)
+                    torch.nn.utils.clip_grad_norm_(
+                        self.student.parameters(), 1.0
+                    )
                     self.optim.step()
                     total += loss.item() * batch["input_ids"].size(0)
                     n += batch["input_ids"].size(0)
@@ -77,11 +92,20 @@ class DistillationTrainer:
                 with torch.no_grad():
                     v_total, v_n = 0.0, 0
                     for batch in self.val_loader:
-                        v_total += self._step(batch).item() * batch["input_ids"].size(0)
+                        v_total += self._step(batch).item() * batch[
+                            "input_ids"
+                        ].size(0)
                         v_n += batch["input_ids"].size(0)
                 val_loss = v_total / v_n
-                mlflow.log_metrics({"train": train_loss, "val": val_loss}, step=epoch)
-                logger.info(f"Epoch {epoch}: train={train_loss:.4f} val={val_loss:.4f}")
+                mlflow.log_metrics(
+                    {"train": train_loss, "val": val_loss}, step=epoch
+                )
+                logger.info(
+                    f"Epoch {epoch}: train={train_loss:.4f} val={val_loss:.4f}"
+                )
                 if val_loss < best:
                     best = val_loss
-                    torch.save({"model": self.student.state_dict()}, self.ckpt_dir / "best.pt")
+                    torch.save(
+                        {"model": self.student.state_dict()},
+                        self.ckpt_dir / "best.pt",
+                    )

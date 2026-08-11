@@ -90,8 +90,12 @@ class SquashedGaussian:
         pre = self._mean if deterministic else self._dist.rsample()
         action = torch.tanh(pre)
         # log p(ξ) − log |dtanh/dξ|, summed across the action dims.
-        log_prob = self._dist.log_prob(pre) - torch.log(1.0 - action.pow(2) + _TANH_EPS)
-        return SampledAction(action=action, log_prob=log_prob.sum(dim=-1), pre_squash=pre)
+        log_prob = self._dist.log_prob(pre) - torch.log(
+            1.0 - action.pow(2) + _TANH_EPS
+        )
+        return SampledAction(
+            action=action, log_prob=log_prob.sum(dim=-1), pre_squash=pre
+        )
 
     def log_prob(self, action: torch.Tensor) -> torch.Tensor:
         """Re-evaluate log π(a) given an action `a` previously sampled.
@@ -130,7 +134,9 @@ class ScaledBeta:
         u = self._dist.mean if deterministic else self._dist.rsample()
         action = u * 2.0 - 1.0  # [0,1] → [-1,1]
         log_prob = self._dist.log_prob(u) - math.log(2.0)  # − log|dy/du|
-        return SampledAction(action=action, log_prob=log_prob.sum(dim=-1), pre_squash=None)
+        return SampledAction(
+            action=action, log_prob=log_prob.sum(dim=-1), pre_squash=None
+        )
 
     def log_prob(self, action: torch.Tensor) -> torch.Tensor:
         u = (action + 1.0) * 0.5

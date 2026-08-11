@@ -42,7 +42,9 @@ def test_reset_closes_the_breaker(breaker: CircuitBreaker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_wait_if_open_returns_immediately_when_closed(breaker: CircuitBreaker) -> None:
+async def test_wait_if_open_returns_immediately_when_closed(
+    breaker: CircuitBreaker,
+) -> None:
     """A closed breaker must NOT block the caller."""
     # If wait_if_open ever did block, this test would hang and time-out
     # under pytest-asyncio's default 60s. We use a tight 1s timeout for

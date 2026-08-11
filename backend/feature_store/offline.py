@@ -88,7 +88,9 @@ class OfflineFeatureStore:
         sessions) are simply absent from the DataFrame — downstream code
         decides whether to forward-fill, mask, or skip them.
         """
-        return await self._ts.get_historical_window(ticker, start, end, freq="1m")
+        return await self._ts.get_historical_window(
+            ticker, start, end, freq="1m"
+        )
 
     # ------------------------------------------------------------------ news
     async def get_news_window(
@@ -311,7 +313,9 @@ class TimeSeriesDataset(Dataset):
         tensor = self._df_to_tensor(df)
         return {
             "ticker": ticker,
-            "window_start_unix": torch.tensor(window_start.timestamp(), dtype=torch.float64),
+            "window_start_unix": torch.tensor(
+                window_start.timestamp(), dtype=torch.float64
+            ),
             "x": tensor,
         }
 
@@ -324,7 +328,9 @@ class TimeSeriesDataset(Dataset):
         if self._store is None:
             self._store = TimescaleStore()
             await self._store.connect()
-        return await self._store.get_historical_window(ticker, start, end, freq="1m")
+        return await self._store.get_historical_window(
+            ticker, start, end, freq="1m"
+        )
 
     def _df_to_tensor(self, df: pl.DataFrame) -> torch.Tensor:
         """Convert a (T, 5) Polars DataFrame to a fixed-length tensor.
@@ -336,12 +342,16 @@ class TimeSeriesDataset(Dataset):
         """
         channels = ["open", "high", "low", "close", "volume"]
         if df.height == 0:
-            return torch.zeros((self._window, len(channels)), dtype=torch.float32)
+            return torch.zeros(
+                (self._window, len(channels)), dtype=torch.float32
+            )
         arr = df.select(channels).to_numpy().astype(np.float32)
         if arr.shape[0] >= self._window:
             arr = arr[-self._window :]
         else:
-            pad = np.zeros((self._window - arr.shape[0], len(channels)), dtype=np.float32)
+            pad = np.zeros(
+                (self._window - arr.shape[0], len(channels)), dtype=np.float32
+            )
             arr = np.vstack([pad, arr])
         return torch.from_numpy(arr)
 

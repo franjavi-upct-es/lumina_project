@@ -31,8 +31,14 @@ def _scalar_action(payload: dict) -> float:
     return 0.0
 
 
-@router.get("/status", response_model=AgentStatusResponse, dependencies=[Depends(require_api_key)])
-async def get_status(redis: RedisCache = Depends(get_redis)) -> AgentStatusResponse:
+@router.get(
+    "/status",
+    response_model=AgentStatusResponse,
+    dependencies=[Depends(require_api_key)],
+)
+async def get_status(
+    redis: RedisCache = Depends(get_redis),
+) -> AgentStatusResponse:
     data_raw = await redis.client.get("agent:last_action")
 
     # Also fetch attention weights for the dashboard heatmap
@@ -85,7 +91,9 @@ async def stream_agent(ws: WebSocket, redis: RedisCache = Depends(get_redis)):
         # disconnect detection (the send raises once the client is gone).
         last_heartbeat = asyncio.get_running_loop().time()
         while True:
-            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            msg = await pubsub.get_message(
+                ignore_subscribe_messages=True, timeout=1.0
+            )
             if msg is not None and msg["type"] == "message":
                 await ws.send_text(msg["data"].decode("utf-8"))
             now = asyncio.get_running_loop().time()
@@ -94,7 +102,11 @@ async def stream_agent(ws: WebSocket, redis: RedisCache = Depends(get_redis)):
                 # send an empty one so the client classifies this as a
                 # heartbeat envelope rather than coercing it into an action.
                 await ws.send_json(
-                    {"type": "heartbeat", "ts": datetime.now(UTC).isoformat(), "payload": {}}
+                    {
+                        "type": "heartbeat",
+                        "ts": datetime.now(UTC).isoformat(),
+                        "payload": {},
+                    }
                 )
                 last_heartbeat = now
     except (WebSocketDisconnect, RuntimeError):

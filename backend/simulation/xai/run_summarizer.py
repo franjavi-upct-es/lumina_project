@@ -44,12 +44,20 @@ def summarize_run(
     if use_slm is None:
         use_slm = get_settings().arena.enable_run_summarizer_llm
 
-    pivotal_count = sum(1 for d in divergences if d.sharpe_delta >= ARENA_PIVOTAL_SHARPE_DELTA)
+    pivotal_count = sum(
+        1 for d in divergences if d.sharpe_delta >= ARENA_PIVOTAL_SHARPE_DELTA
+    )
 
-    per_trajectory_sharpe = _compute_per_trajectory_sharpes(decisions_by_trajectory)
+    per_trajectory_sharpe = _compute_per_trajectory_sharpes(
+        decisions_by_trajectory
+    )
     if per_trajectory_sharpe:
-        best_tid = max(per_trajectory_sharpe, key=lambda t: per_trajectory_sharpe[t])
-        worst_tid = min(per_trajectory_sharpe, key=lambda t: per_trajectory_sharpe[t])
+        best_tid = max(
+            per_trajectory_sharpe, key=lambda t: per_trajectory_sharpe[t]
+        )
+        worst_tid = min(
+            per_trajectory_sharpe, key=lambda t: per_trajectory_sharpe[t]
+        )
     else:
         # Pathological: no decisions recorded. Use the first/last seed indices.
         best_tid = 0
@@ -70,13 +78,18 @@ def summarize_run(
     if use_slm:
         try:
             slm_text = _summarize_with_slm(
-                metadata, decisions_by_trajectory, divergences, template_narrative
+                metadata,
+                decisions_by_trajectory,
+                divergences,
+                template_narrative,
             )
             if slm_text:
                 narrative = slm_text
                 summary_method = "slm"
         except Exception as exc:
-            logger.warning("SLM run-summarizer failed ({}). Falling back to template.", exc)
+            logger.warning(
+                "SLM run-summarizer failed ({}). Falling back to template.", exc
+            )
 
     return RunSummary(
         run_id=metadata.run_id,
@@ -102,7 +115,11 @@ def _compute_per_trajectory_sharpes(
     annualizer = math.sqrt(252.0 * 390.0)
     result: dict[int, float] = {}
     for tid, decisions in decisions_by_trajectory.items():
-        rewards = [d.realized_reward for d in decisions if d.realized_reward is not None]
+        rewards = [
+            d.realized_reward
+            for d in decisions
+            if d.realized_reward is not None
+        ]
         if len(rewards) < 2:
             result[tid] = 0.0
             continue
@@ -139,7 +156,9 @@ def _build_template_narrative(
     else:
         perf_line = "Performance: no decisions recorded (run was empty)."
 
-    div_line = f"Divergences: total={len(divergences)} | pivotal={pivotal_count}"
+    div_line = (
+        f"Divergences: total={len(divergences)} | pivotal={pivotal_count}"
+    )
     top_div_lines: list[str] = []
     top_three = sorted(divergences, key=lambda d: -d.sharpe_delta)[:3]
     for d in top_three:
@@ -160,7 +179,10 @@ def _build_template_narrative(
             modality_avg["graph"] += cm.graph
             total += 1
             dominant = max(
-                ("price", cm.price), ("news", cm.news), ("graph", cm.graph), key=lambda kv: kv[1]
+                ("price", cm.price),
+                ("news", cm.news),
+                ("graph", cm.graph),
+                key=lambda kv: kv[1],
             )
             modality_counter[dominant[0]] += 1
     if total:
@@ -197,26 +219,34 @@ def _summarize_with_slm(
     try:
         from transformers import AutoModelForCausalLM, AutoTokenizer
     except Exception as exc:
-        logger.warning("transformers not importable for SLM summariser: {}", exc)
+        logger.warning(
+            "transformers not importable for SLM summariser: {}", exc
+        )
         return None
 
     cache_key = str(model_path)
     if cache_key not in _SLM_CACHE:
         _SLM_CACHE[cache_key] = {
             "tokenizer": AutoTokenizer.from_pretrained(str(model_path)),
-            "model": AutoModelForCausalLM.from_pretrained(str(model_path)).eval(),
+            "model": AutoModelForCausalLM.from_pretrained(
+                str(model_path)
+            ).eval(),
         }
     tokenizer = _SLM_CACHE[cache_key]["tokenizer"]
     model = _SLM_CACHE[cache_key]["model"]
 
     prompt = _build_slm_prompt(metadata, divergences, template_narrative)
-    inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048)
+    inputs = tokenizer(
+        prompt, return_tensors="pt", truncation=True, max_length=2048
+    )
     out = model.generate(
         **inputs,
         max_new_tokens=_SLM_MAX_TOKENS,
         do_sample=False,
     )
-    text = tokenizer.decode(out[0][inputs["input_ids"].shape[1] :], skip_special_tokens=True)
+    text = tokenizer.decode(
+        out[0][inputs["input_ids"].shape[1] :], skip_special_tokens=True
+    )
     return text.strip()
 
 

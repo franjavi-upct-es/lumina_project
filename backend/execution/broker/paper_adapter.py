@@ -27,7 +27,9 @@ class PaperBroker(BaseBroker):
         self._last_prices: dict[str, float] = {}
         self._slippage_bps = slippage_bps
         self._commission_bps = commission_bps
-        logger.info(f"PaperBroker initialized: capital=${s.INITIAL_CAPITAL:,.0f}")
+        logger.info(
+            f"PaperBroker initialized: capital=${s.INITIAL_CAPITAL:,.0f}"
+        )
 
     def update_price(self, ticker: str, price: float) -> None:
         self._last_prices[ticker] = price
@@ -57,7 +59,9 @@ class PaperBroker(BaseBroker):
                 client_order_id=client_order_id,
                 status="rejected",
             )
-        slippage = price * (self._slippage_bps / 1e4) * (1 if side == "buy" else -1)
+        slippage = (
+            price * (self._slippage_bps / 1e4) * (1 if side == "buy" else -1)
+        )
         fill_price = price + slippage
         commission = abs(qty) * fill_price * (self._commission_bps / 1e4)
         if side == "buy":
@@ -74,8 +78,12 @@ class PaperBroker(BaseBroker):
             pos = self._positions.get(ticker)
             if pos and pos.qty >= 0:
                 new_qty = pos.qty + qty
-                new_avg = (pos.qty * pos.avg_entry_price + qty * fill_price) / new_qty
-                self._positions[ticker] = self._position(ticker, new_qty, new_avg, fill_price)
+                new_avg = (
+                    pos.qty * pos.avg_entry_price + qty * fill_price
+                ) / new_qty
+                self._positions[ticker] = self._position(
+                    ticker, new_qty, new_avg, fill_price
+                )
             elif pos and pos.qty < 0:
                 new_qty = pos.qty + qty
                 if abs(new_qty) < 1e-6:
@@ -89,7 +97,9 @@ class PaperBroker(BaseBroker):
                         ticker, new_qty, fill_price, fill_price
                     )
             else:
-                self._positions[ticker] = self._position(ticker, qty, fill_price, fill_price)
+                self._positions[ticker] = self._position(
+                    ticker, qty, fill_price, fill_price
+                )
         else:
             self._cash += qty * fill_price - commission
             pos = self._positions.get(ticker)
@@ -108,7 +118,9 @@ class PaperBroker(BaseBroker):
             elif pos and pos.qty <= 0:
                 short_qty = abs(pos.qty)
                 new_abs_qty = short_qty + qty
-                new_avg = (short_qty * pos.avg_entry_price + qty * fill_price) / new_abs_qty
+                new_avg = (
+                    short_qty * pos.avg_entry_price + qty * fill_price
+                ) / new_abs_qty
                 self._positions[ticker] = self._position(
                     ticker,
                     -new_abs_qty,
@@ -116,7 +128,9 @@ class PaperBroker(BaseBroker):
                     fill_price,
                 )
             else:
-                self._positions[ticker] = self._position(ticker, -qty, fill_price, fill_price)
+                self._positions[ticker] = self._position(
+                    ticker, -qty, fill_price, fill_price
+                )
         order = Order(
             ticker=ticker,
             side=side,
@@ -145,7 +159,9 @@ class PaperBroker(BaseBroker):
             for ticker, pos in self._positions.items()
         }
         self._positions = marked_positions
-        total_position_value = sum(p.market_value for p in marked_positions.values())
+        total_position_value = sum(
+            p.market_value for p in marked_positions.values()
+        )
         equity = self._cash + total_position_value
         return AccountSnapshot(
             equity=equity,
@@ -168,4 +184,8 @@ class PaperBroker(BaseBroker):
         return orders
 
     async def health_check(self) -> dict:
-        return {"connected": True, "cash": self._cash, "positions": len(self._positions)}
+        return {
+            "connected": True,
+            "cash": self._cash,
+            "positions": len(self._positions),
+        }

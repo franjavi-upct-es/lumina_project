@@ -69,18 +69,30 @@ def test_dedupe_news_events_removes_duplicates() -> None:
 
 def test_validate_supply_chain_edge_accepts_normal_edge() -> None:
     """Two tickers in TARGET_TICKERS (AAPL → NVDA) pass."""
-    edge = {"source_ticker": "AAPL", "target_ticker": "NVDA", "relationship_type": "supplier"}
+    edge = {
+        "source_ticker": "AAPL",
+        "target_ticker": "NVDA",
+        "relationship_type": "supplier",
+    }
     assert validate_supply_chain_edge(edge) is True
 
 
 def test_validate_supply_chain_edge_rejects_self_loop() -> None:
-    edge = {"source_ticker": "AAPL", "target_ticker": "AAPL", "relationship_type": "x"}
+    edge = {
+        "source_ticker": "AAPL",
+        "target_ticker": "AAPL",
+        "relationship_type": "x",
+    }
     assert validate_supply_chain_edge(edge) is False
 
 
 def test_validate_supply_chain_edge_rejects_unknown_ticker() -> None:
     """Unknown ticker → reject (not silently accept)."""
-    edge = {"source_ticker": "AAPL", "target_ticker": "ZZZZ", "relationship_type": "x"}
+    edge = {
+        "source_ticker": "AAPL",
+        "target_ticker": "ZZZZ",
+        "relationship_type": "x",
+    }
     assert validate_supply_chain_edge(edge) is False
 
 

@@ -40,7 +40,9 @@ async def test_hard_ceiling_warning(caplog: pytest.LogCaptureFixture) -> None:
     from loguru import logger
 
     sink_msgs: list[str] = []
-    sink_id = logger.add(lambda record: sink_msgs.append(record), level="WARNING")
+    sink_id = logger.add(
+        lambda record: sink_msgs.append(record), level="WARNING"
+    )
     try:
         async with controller.step(0):
             await asyncio.sleep(6.0)  # exceeds the 5000 ms ceiling

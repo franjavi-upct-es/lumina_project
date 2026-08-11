@@ -27,11 +27,15 @@ PRICE_STREAM_MESSAGES = Counter(
     "Total tick messages from Polygon",
     labelnames=("ticker",),
 )
-PRICE_STREAM_RECONNECTS = Counter("price_stream_reconnects_total", "Reconnection attempts")
+PRICE_STREAM_RECONNECTS = Counter(
+    "price_stream_reconnects_total", "Reconnection attempts"
+)
 
 
 class PolygonPriceStream:
-    def __init__(self, redis: RedisCache, circuit_breaker: CircuitBreaker | None = None) -> None:
+    def __init__(
+        self, redis: RedisCache, circuit_breaker: CircuitBreaker | None = None
+    ) -> None:
         self._redis = redis
         self._cb = circuit_breaker
         self._settings = get_settings()
@@ -59,10 +63,16 @@ class PolygonPriceStream:
             except Exception as exc:
                 PRICE_STREAM_RECONNECTS.inc()
                 jitter = random.uniform(0, 0.3 * backoff_s)
-                wait = min(backoff_s + jitter, self._settings.COLLECTOR_MAX_BACKOFF_S)
-                logger.error(f"Price WS error: {exc}. Reconnecting in {wait:.1f}s")
+                wait = min(
+                    backoff_s + jitter, self._settings.COLLECTOR_MAX_BACKOFF_S
+                )
+                logger.error(
+                    f"Price WS error: {exc}. Reconnecting in {wait:.1f}s"
+                )
                 await asyncio.sleep(wait)
-                backoff_s = min(backoff_s * 2, self._settings.COLLECTOR_MAX_BACKOFF_S)
+                backoff_s = min(
+                    backoff_s * 2, self._settings.COLLECTOR_MAX_BACKOFF_S
+                )
         await self._close()
 
     async def stop(self) -> None:
@@ -77,9 +87,15 @@ class PolygonPriceStream:
 
     async def _connect_and_stream(self) -> None:
         url = self._settings.POLYGON_WS_URL
-        async with websockets.connect(url, ping_interval=20, ping_timeout=20) as ws:
+        async with websockets.connect(
+            url, ping_interval=20, ping_timeout=20
+        ) as ws:
             self._ws = ws
-            await ws.send(json.dumps({"action": "auth", "params": self._settings.POLYGON_API_KEY}))
+            await ws.send(
+                json.dumps(
+                    {"action": "auth", "params": self._settings.POLYGON_API_KEY}
+                )
+            )
             auth_resp = json.loads(await ws.recv())
             if not self._is_auth_success(auth_resp):
                 raise RuntimeError(f"Polygon auth failed: {auth_resp}")
@@ -106,7 +122,10 @@ class PolygonPriceStream:
         while True:
             await asyncio.sleep(self._settings.COLLECTOR_HEARTBEAT_S / 2)
             now = asyncio.get_running_loop().time()
-            if now - self._last_message_at > self._settings.COLLECTOR_HEARTBEAT_S:
+            if (
+                now - self._last_message_at
+                > self._settings.COLLECTOR_HEARTBEAT_S
+            ):
                 logger.warning("Heartbeat timeout — forcing reconnect")
                 if self._ws:
                     await self._ws.close()
@@ -137,7 +156,14 @@ class PolygonPriceStream:
             "vw": m.get("vw"),
             "n": m.get("n"),
         }
-        if None in (tick["t"], tick["o"], tick["h"], tick["l"], tick["c"], tick["v"]):
+        if None in (
+            tick["t"],
+            tick["o"],
+            tick["h"],
+            tick["l"],
+            tick["c"],
+            tick["v"],
+        ):
             return
         await self._redis.publish_tick(ticker, tick)
         PRICE_STREAM_MESSAGES.labels(ticker=ticker).inc()
@@ -156,11 +182,15 @@ class PolygonPriceStream:
         async with httpx.AsyncClient(timeout=30.0) as client:
             while cursor < end:
                 chunk_end = min(cursor + timedelta(days=chunk_days), end)
-                rows = await self._fetch_chunk(client, ticker, cursor, chunk_end)
+                rows = await self._fetch_chunk(
+                    client, ticker, cursor, chunk_end
+                )
                 if rows:
                     inserted = await store.insert_ohlcv_batch(rows)
                     total += inserted
-                    logger.info(f"[{ticker}] backfilled {inserted} rows {cursor} → {chunk_end}")
+                    logger.info(
+                        f"[{ticker}] backfilled {inserted} rows {cursor} → {chunk_end}"
+                    )
                 cursor = chunk_end
                 await asyncio.sleep(12.5)
         return total
@@ -218,7 +248,9 @@ async def _amain() -> None:
     configure_logging()
     settings = get_settings()
     if not settings.POLYGON_API_KEY:
-        raise RuntimeError("POLYGON_API_KEY is required for LUMINA_SERVICE_MODE=price_stream")
+        raise RuntimeError(
+            "POLYGON_API_KEY is required for LUMINA_SERVICE_MODE=price_stream"
+        )
 
     redis = RedisCache()
     await redis.connect()

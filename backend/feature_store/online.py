@@ -35,7 +35,9 @@ class OnlineFeatureStore:
         with FEATURE_STORE_ONLINE_LATENCY.labels(method="get").time():
             return await self._redis.get_embedding(kind, ticker)
 
-    async def mget(self, feature_name: str, tickers: list[str]) -> dict[str, np.ndarray]:
+    async def mget(
+        self, feature_name: str, tickers: list[str]
+    ) -> dict[str, np.ndarray]:
         fdef = self._resolve_hot(feature_name)
         kind = _FEATURE_TO_KIND[fdef.name]
         with FEATURE_STORE_ONLINE_LATENCY.labels(method="mget").time():
@@ -65,7 +67,11 @@ class OnlineFeatureStore:
             raise KeyError(f"Unknown feature: {feature_name}")
         fdef = FEATURE_REGISTRY[feature_name]
         if not fdef.is_hot:
-            raise ValueError(f"Feature '{feature_name}' is not hot ({fdef.source})")
+            raise ValueError(
+                f"Feature '{feature_name}' is not hot ({fdef.source})"
+            )
         if feature_name not in _FEATURE_TO_KIND:
-            raise ValueError(f"Hot feature '{feature_name}' has no kind mapping")
+            raise ValueError(
+                f"Hot feature '{feature_name}' has no kind mapping"
+            )
         return fdef

@@ -60,11 +60,15 @@ def _pctiles(latencies_ms: list[float]) -> tuple[float, float, float]:
 
 async def _populate_synthetic_features(redis, ticker: str) -> None:
     rng = np.random.default_rng(42)
-    await redis.set_embedding("price", ticker, rng.standard_normal(DIM_PRICE).astype(np.float32))
+    await redis.set_embedding(
+        "price", ticker, rng.standard_normal(DIM_PRICE).astype(np.float32)
+    )
     await redis.set_embedding(
         "semantic", ticker, rng.standard_normal(DIM_SEMANTIC).astype(np.float32)
     )
-    await redis.set_embedding("graph", ticker, rng.standard_normal(DIM_GRAPH).astype(np.float32))
+    await redis.set_embedding(
+        "graph", ticker, rng.standard_normal(DIM_GRAPH).astype(np.float32)
+    )
     await redis.publish_tick(
         ticker,
         {
@@ -87,21 +91,35 @@ async def _benchmark() -> int:
     fusion_path = Path("models/fusion/best.pt")
 
     # Note: PolicyNetwork state_dim is NEXUS_OUTPUT_DIM + 4 (portfolio state)
-    policy = PolicyNetwork(state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM)
+    policy = PolicyNetwork(
+        state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM
+    )
     if agent_path.exists():
-        policy.load_state_dict(torch.load(agent_path, map_location=device, weights_only=True))
+        policy.load_state_dict(
+            torch.load(agent_path, map_location=device, weights_only=True)
+        )
     else:
-        logger.warning(f"Agent checkpoint missing at {agent_path}. Using random weights.")
-    agent = PPOAgent(policy=policy, uncertainty_gate=UncertaintyGate(), device=device)
+        logger.warning(
+            f"Agent checkpoint missing at {agent_path}. Using random weights."
+        )
+    agent = PPOAgent(
+        policy=policy, uncertainty_gate=UncertaintyGate(), device=device
+    )
 
     nexus = DeepFusionNexus()
     if fusion_path.exists():
-        fusion_data = torch.load(fusion_path, map_location=device, weights_only=True)
+        fusion_data = torch.load(
+            fusion_path, map_location=device, weights_only=True
+        )
         nexus.load_state_dict(
-            fusion_data.get("model", fusion_data) if isinstance(fusion_data, dict) else fusion_data
+            fusion_data.get("model", fusion_data)
+            if isinstance(fusion_data, dict)
+            else fusion_data
         )
     else:
-        logger.warning(f"Fusion checkpoint missing at {fusion_path}. Using random weights.")
+        logger.warning(
+            f"Fusion checkpoint missing at {fusion_path}. Using random weights."
+        )
     nexus.to(device).eval()
 
     # 2. Build Stack
@@ -146,7 +164,9 @@ async def _benchmark() -> int:
         latencies.append((time.perf_counter() - t0) * 1000.0)
 
     p50, p95, p99 = _pctiles(latencies)
-    logger.info(f"Total Latency: p50={p50:.2f}ms, p95={p95:.2f}ms, p99={p99:.2f}ms")
+    logger.info(
+        f"Total Latency: p50={p50:.2f}ms, p95={p95:.2f}ms, p99={p99:.2f}ms"
+    )
 
     # Save to CSV for QA report
     stamp = time.strftime("%Y%m%dT%H%M%SZ")
@@ -162,7 +182,9 @@ async def _benchmark() -> int:
     await redis.disconnect()
 
     if p99 > LATENCY_BUDGET_MS:
-        logger.error(f"p99 latency {p99:.2f}ms exceeds budget {LATENCY_BUDGET_MS}ms")
+        logger.error(
+            f"p99 latency {p99:.2f}ms exceeds budget {LATENCY_BUDGET_MS}ms"
+        )
         return 1
 
     logger.success("Benchmark passed.")

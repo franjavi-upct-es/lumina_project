@@ -64,10 +64,14 @@ class FeatureStoreClient:
             self._online = OnlineFeatureStore(redis)
         elif mode == "offline":
             if timescale is None:
-                raise ValueError("offline mode requires a TimescaleStore instance")
+                raise ValueError(
+                    "offline mode requires a TimescaleStore instance"
+                )
             self._offline = OfflineFeatureStore(timescale)
         else:
-            raise ValueError(f"Unknown mode: {mode!r}; expected 'online' or 'offline'")
+            raise ValueError(
+                f"Unknown mode: {mode!r}; expected 'online' or 'offline'"
+            )
 
     # ----- properties -------------------------------------------------------
     @property
@@ -75,7 +79,9 @@ class FeatureStoreClient:
         return self._mode
 
     # ----- online API -------------------------------------------------------
-    async def get_embedding(self, feature_name: str, ticker: str) -> np.ndarray | None:
+    async def get_embedding(
+        self, feature_name: str, ticker: str
+    ) -> np.ndarray | None:
         """Return a single embedding vector from Redis. ``None`` if absent."""
         self._require("online")
         assert self._online is not None
@@ -122,7 +128,9 @@ class FeatureStoreClient:
         """
         self._require("offline")
         assert self._offline is not None
-        return await self._offline.get_training_window(ticker, start, end, features)
+        return await self._offline.get_training_window(
+            ticker, start, end, features
+        )
 
     # ----- discovery --------------------------------------------------------
     @staticmethod
@@ -134,4 +142,6 @@ class FeatureStoreClient:
     def _require(self, mode: Mode) -> None:
         """Raise if the client is used outside its declared mode."""
         if self._mode != mode:
-            raise RuntimeError(f"Method requires mode='{mode}' but client is '{self._mode}'.")
+            raise RuntimeError(
+                f"Method requires mode='{mode}' but client is '{self._mode}'."
+            )

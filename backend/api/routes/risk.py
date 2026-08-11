@@ -15,15 +15,21 @@ router = APIRouter(prefix="/api/risk", tags=["risk"])
 
 
 @router.get(
-    "/kill-switch", response_model=KillSwitchResponse, dependencies=[Depends(require_api_key)]
+    "/kill-switch",
+    response_model=KillSwitchResponse,
+    dependencies=[Depends(require_api_key)],
 )
-async def get_kill_switch_state(ks: KillSwitch = Depends(get_kill_switch)) -> KillSwitchResponse:
+async def get_kill_switch_state(
+    ks: KillSwitch = Depends(get_kill_switch),
+) -> KillSwitchResponse:
     state = await ks.get_state()
     return KillSwitchResponse(state=state.value, set_at=datetime.now(UTC))
 
 
 @router.post(
-    "/kill-switch", response_model=KillSwitchResponse, dependencies=[Depends(require_api_key)]
+    "/kill-switch",
+    response_model=KillSwitchResponse,
+    dependencies=[Depends(require_api_key)],
 )
 async def set_kill_switch(
     req: KillSwitchRequest, ks: KillSwitch = Depends(get_kill_switch)

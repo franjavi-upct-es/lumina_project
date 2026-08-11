@@ -43,7 +43,10 @@ from typing import Any
 from backend.data_engine.transformers.feature_engineering import FeatureEngineer
 
 _LAZY_EXPORTS = {
-    "RegimeDetector": ("backend.data_engine.transformers.regime_detection", "RegimeDetector"),
+    "RegimeDetector": (
+        "backend.data_engine.transformers.regime_detection",
+        "RegimeDetector",
+    ),
 }
 
 

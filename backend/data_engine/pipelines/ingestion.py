@@ -12,7 +12,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from loguru import logger
-from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import (
+    AsyncRetrying,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from backend.config.constants import TARGET_TICKERS
 from backend.config.settings import get_settings
@@ -29,7 +34,11 @@ from backend.data_engine.pipelines.metrics import (
     INGESTION_THROUGHPUT,
 )
 from backend.data_engine.storage.redis_cache import RedisCache
-from backend.data_engine.storage.timescale import NewsEvent, OHLCVRow, TimescaleStore
+from backend.data_engine.storage.timescale import (
+    NewsEvent,
+    OHLCVRow,
+    TimescaleStore,
+)
 
 _DLQ_KEY_PREFIX = "dlq:ingestion"
 
@@ -38,7 +47,10 @@ class IngestionPipeline:
     """Orchestrates real-time ingestion from Redis into TimescaleDB."""
 
     def __init__(
-        self, timescale: TimescaleStore, redis: RedisCache, tickers: list[str] | None = None
+        self,
+        timescale: TimescaleStore,
+        redis: RedisCache,
+        tickers: list[str] | None = None,
     ) -> None:
         self._ts = timescale
         self._redis = redis
@@ -67,12 +79,18 @@ class IngestionPipeline:
         await self._ts.connect()
         await self._redis.connect()
         self._tasks = [
-            asyncio.create_task(self._consume_price_stream(), name="consume_price"),
-            asyncio.create_task(self._consume_news_stream(), name="consume_news"),
+            asyncio.create_task(
+                self._consume_price_stream(), name="consume_price"
+            ),
+            asyncio.create_task(
+                self._consume_news_stream(), name="consume_news"
+            ),
             asyncio.create_task(self._flush_loop(), name="flush_loop"),
         ]
         self._install_signal_handlers()
-        logger.info(f"IngestionPipeline started (batch_size={self._batch_size})")
+        logger.info(
+            f"IngestionPipeline started (batch_size={self._batch_size})"
+        )
 
     async def stop(self, drain_timeout_s: float = 10.0) -> None:
         if not self._running:
@@ -84,7 +102,9 @@ class IngestionPipeline:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         try:
-            await asyncio.wait_for(self._drain_all_buffers(), timeout=drain_timeout_s)
+            await asyncio.wait_for(
+                self._drain_all_buffers(), timeout=drain_timeout_s
+            )
         except TimeoutError:
             logger.error("Drain timed out; some data may be lost")
         logger.info("IngestionPipeline stopped")
@@ -93,19 +113,25 @@ class IngestionPipeline:
         try:
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGTERM, signal.SIGINT):
-                loop.add_signal_handler(sig, lambda: asyncio.create_task(self.stop()))
+                loop.add_signal_handler(
+                    sig, lambda: asyncio.create_task(self.stop())
+                )
         except (NotImplementedError, RuntimeError):
             pass
 
     async def _consume_price_stream(self) -> None:
         try:
-            async for ticker, tick in self._redis.subscribe_ticks(self._tickers):
+            async for ticker, tick in self._redis.subscribe_ticks(
+                self._tickers
+            ):
                 if not self._running:
                     break
                 if len(self._price_buffer) >= self._backpressure_threshold:
                     if not self._price_paused:
                         INGESTION_BACKPRESSURE.labels(data_type="price").inc()
-                        logger.warning(f"Price backpressure: buffer={len(self._price_buffer)}")
+                        logger.warning(
+                            f"Price backpressure: buffer={len(self._price_buffer)}"
+                        )
                         self._price_paused = True
                     await asyncio.sleep(0.1)
                     continue
@@ -114,9 +140,13 @@ class IngestionPipeline:
                     row = self._tick_to_ohlcv(ticker, tick)
                     async with self._buffer_lock:
                         self._price_buffer.append(row)
-                    INGESTION_BUFFER_SIZE.labels(data_type="price").set(len(self._price_buffer))
+                    INGESTION_BUFFER_SIZE.labels(data_type="price").set(
+                        len(self._price_buffer)
+                    )
                 except Exception as exc:
-                    INGESTION_ERRORS.labels(data_type="price", stage="parse").inc()
+                    INGESTION_ERRORS.labels(
+                        data_type="price", stage="parse"
+                    ).inc()
                     logger.error(f"Failed to parse tick for {ticker}: {exc}")
         except asyncio.CancelledError:
             raise
@@ -130,7 +160,9 @@ class IngestionPipeline:
             # ``TimeoutError`` on an idle channel. The 1 s poll also keeps
             # ``_running`` responsive for graceful shutdown.
             while self._running:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=1.0
+                )
                 if msg is None or msg["type"] != "message":
                     continue
                 if len(self._news_buffer) >= self._backpressure_threshold:
@@ -147,9 +179,13 @@ class IngestionPipeline:
                         continue
                     async with self._buffer_lock:
                         self._news_buffer.append(event)
-                    INGESTION_BUFFER_SIZE.labels(data_type="news").set(len(self._news_buffer))
+                    INGESTION_BUFFER_SIZE.labels(data_type="news").set(
+                        len(self._news_buffer)
+                    )
                 except Exception as exc:
-                    INGESTION_ERRORS.labels(data_type="news", stage="parse").inc()
+                    INGESTION_ERRORS.labels(
+                        data_type="news", stage="parse"
+                    ).inc()
                     logger.error(f"Failed to parse news: {exc}")
         except asyncio.CancelledError:
             raise
@@ -162,7 +198,8 @@ class IngestionPipeline:
             while self._running:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(
-                        self._shutdown_event.wait(), timeout=self._flush_interval
+                        self._shutdown_event.wait(),
+                        timeout=self._flush_interval,
                     )
                 await self._flush_price_buffer()
                 await self._flush_news_buffer()
@@ -179,7 +216,9 @@ class IngestionPipeline:
                 return
             batch = self._price_buffer
             self._price_buffer = []
-        await self._write_with_retry(batch, self._ts.insert_ohlcv_batch, data_type="price")
+        await self._write_with_retry(
+            batch, self._ts.insert_ohlcv_batch, data_type="price"
+        )
 
     async def _flush_news_buffer(self, force: bool = False) -> None:
         async with self._buffer_lock:
@@ -196,9 +235,13 @@ class IngestionPipeline:
                 await self._push_to_dlq("news", event.model_dump(mode="json"))
                 INGESTION_ERRORS.labels(data_type="news", stage="write").inc()
         INGESTION_THROUGHPUT.labels(data_type="news").inc(success)
-        INGESTION_BUFFER_SIZE.labels(data_type="news").set(len(self._news_buffer))
+        INGESTION_BUFFER_SIZE.labels(data_type="news").set(
+            len(self._news_buffer)
+        )
 
-    async def _write_with_retry(self, batch: list, writer, data_type: str) -> None:
+    async def _write_with_retry(
+        self, batch: list, writer, data_type: str
+    ) -> None:
         if not batch:
             return
         t0 = time.perf_counter()
@@ -212,15 +255,21 @@ class IngestionPipeline:
                 with attempt:
                     n = await writer(batch)
             INGESTION_THROUGHPUT.labels(data_type=data_type).inc(n)
-            INGESTION_LAG.labels(data_type=data_type).observe(time.perf_counter() - t0)
+            INGESTION_LAG.labels(data_type=data_type).observe(
+                time.perf_counter() - t0
+            )
             INGESTION_BUFFER_SIZE.labels(data_type=data_type).set(0)
         except Exception as exc:
-            logger.error(f"[{data_type}] write failed, DLQ'ing {len(batch)}: {exc}")
+            logger.error(
+                f"[{data_type}] write failed, DLQ'ing {len(batch)}: {exc}"
+            )
             INGESTION_ERRORS.labels(data_type=data_type, stage="write").inc()
             for item in batch:
                 await self._push_to_dlq(
                     data_type,
-                    item.model_dump(mode="json") if hasattr(item, "model_dump") else item,
+                    item.model_dump(mode="json")
+                    if hasattr(item, "model_dump")
+                    else item,
                 )
 
     async def _insert_news_with_retry(self, event: NewsEvent) -> None:
@@ -244,7 +293,9 @@ class IngestionPipeline:
         elif isinstance(raw_ts, datetime):
             ts = raw_ts
         else:
-            raise TypeError(f"Unsupported tick timestamp type: {type(raw_ts).__name__}")
+            raise TypeError(
+                f"Unsupported tick timestamp type: {type(raw_ts).__name__}"
+            )
         return OHLCVRow(
             time=ts,
             ticker=ticker,
@@ -258,7 +309,9 @@ class IngestionPipeline:
         )
 
     def _raw_to_news_event(self, raw: dict[str, Any]) -> NewsEvent | None:
-        headline = clean_news_text(raw.get("headline") or raw.get("title") or "")
+        headline = clean_news_text(
+            raw.get("headline") or raw.get("title") or ""
+        )
         body = clean_news_text(raw.get("body") or raw.get("description"))
         source = raw.get("source", "unknown")
         if not headline:
@@ -287,7 +340,9 @@ class IngestionPipeline:
     async def _push_to_dlq(self, data_type: str, payload: dict) -> None:
         key = f"{_DLQ_KEY_PREFIX}:{data_type}"
         try:
-            await self._redis.client.lpush(key, json.dumps(payload, default=str))
+            await self._redis.client.lpush(
+                key, json.dumps(payload, default=str)
+            )
             await self._redis.client.ltrim(key, 0, 9999)
         except Exception as exc:
             logger.critical(f"Cannot push to DLQ ({data_type}): {exc}")

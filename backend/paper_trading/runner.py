@@ -71,7 +71,9 @@ class PaperTradingRunner:
 
         try:
             await self._wire_tasks()
-            logger.info(f"PaperTradingRunner started with {len(self._tasks)} tasks.")
+            logger.info(
+                f"PaperTradingRunner started with {len(self._tasks)} tasks."
+            )
             await self._stop_event.wait()
         finally:
             self._running = False
@@ -97,8 +99,12 @@ class PaperTradingRunner:
                 "for the live fusion service, or set "
                 "LUMINA_PAPER_TRADING_HEARTBEAT_ONLY=1 for an explicit smoke test."
             )
-        logger.warning("Starting PaperTradingRunner in heartbeat-only smoke-test mode.")
-        self._tasks.append(asyncio.create_task(self._heartbeat(), name="heartbeat"))
+        logger.warning(
+            "Starting PaperTradingRunner in heartbeat-only smoke-test mode."
+        )
+        self._tasks.append(
+            asyncio.create_task(self._heartbeat(), name="heartbeat")
+        )
 
     async def _heartbeat(self) -> None:
         """Trivial heartbeat task — logs every 60 s while running."""
@@ -111,7 +117,8 @@ async def _amain() -> None:
     import signal
 
     runner = PaperTradingRunner(
-        allow_heartbeat_only=os.getenv("LUMINA_PAPER_TRADING_HEARTBEAT_ONLY") == "1"
+        allow_heartbeat_only=os.getenv("LUMINA_PAPER_TRADING_HEARTBEAT_ONLY")
+        == "1"
     )
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -119,7 +126,9 @@ async def _amain() -> None:
     try:
         await runner.start()
     except Exception:
-        logger.exception("Paper-trading runner crashed; escalating kill switch.")
+        logger.exception(
+            "Paper-trading runner crashed; escalating kill switch."
+        )
         raise
 
 

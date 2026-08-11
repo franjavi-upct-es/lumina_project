@@ -17,7 +17,9 @@ from torch.utils.data import DataLoader
 from backend.fusion.nexus import NEXUS_OUTPUT_DIM, DeepFusionNexus
 
 if TYPE_CHECKING:
-    from backend.perception.semantic.distilled_llm import DistilledFinancialEncoder
+    from backend.perception.semantic.distilled_llm import (
+        DistilledFinancialEncoder,
+    )
     from backend.perception.structural.gat_model import GraphEncoder
     from backend.perception.temporal.tft_model import TemporalFusionTransformer
 
@@ -97,7 +99,9 @@ class ParityCheck:
         return self.head(nexus_out["market_state"])
 
     def train_head(self, epochs: int = 10, lr: float = 1e-3) -> float:
-        optim = torch.optim.AdamW(self.head.parameters(), lr=lr, weight_decay=1e-4)
+        optim = torch.optim.AdamW(
+            self.head.parameters(), lr=lr, weight_decay=1e-4
+        )
         loss_fn = nn.HuberLoss(delta=1.0)
         best_val = float("inf")
         for epoch in range(epochs):
@@ -113,7 +117,11 @@ class ParityCheck:
             with torch.no_grad():
                 for batch in self.val_loader:
                     pred = self._v3_forward(batch)
-                    val_losses.append(loss_fn(pred, batch["target_return"].to(self.device)).item())
+                    val_losses.append(
+                        loss_fn(
+                            pred, batch["target_return"].to(self.device)
+                        ).item()
+                    )
             val = float(np.mean(val_losses))
             if val < best_val:
                 best_val = val
@@ -128,7 +136,9 @@ class ParityCheck:
         self.head.eval()
         for batch in self.val_loader:
             target = batch["target_return"].to(self.device)
-            v2_window = batch.get("v2_ohlcv_window", batch["ohlcv_window"][..., :5])
+            v2_window = batch.get(
+                "v2_ohlcv_window", batch["ohlcv_window"][..., :5]
+            )
             v2_pred = self.v2(v2_window.to(self.device))
             if v2_pred.dim() > 1:
                 v2_pred = v2_pred.squeeze(-1)
@@ -159,7 +169,9 @@ class ParityCheck:
             v3_loss=float(np.mean(v3_losses)),
             passed=False,
         )
-        result.passed = result.v3_sharpe >= (result.v2_sharpe + self.min_sharpe_improvement)
+        result.passed = result.v3_sharpe >= (
+            result.v2_sharpe + self.min_sharpe_improvement
+        )
         return result
 
     def run(self, head_epochs: int = 10) -> ParityResult:

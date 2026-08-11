@@ -85,7 +85,9 @@ def test_max_drawdown_within_limit_permits() -> None:
 
 
 def test_max_drawdown_above_limit_vetoes() -> None:
-    allow, reason = rule_max_drawdown(_ctx(equity=70_000.0, peak_equity=100_000.0))
+    allow, reason = rule_max_drawdown(
+        _ctx(equity=70_000.0, peak_equity=100_000.0)
+    )
     assert allow is False
     assert "Drawdown" in reason
 
@@ -164,10 +166,16 @@ def test_size_cap_below_limit_permits() -> None:
     assert allow is True
 
 
-@pytest.mark.parametrize("size_raw,expected_allow", [(-1.0, True), (0.0, True), (1.0, False)])
+@pytest.mark.parametrize(
+    "size_raw,expected_allow", [(-1.0, True), (0.0, True), (1.0, False)]
+)
 def test_size_cap_parametrised(size_raw: float, expected_allow: bool) -> None:
     """size_factor = (size_raw + 1) / 2 → -1→0, 0→0.5, 1→1.0; cap = 0.5."""
     allow, _ = rule_size_cap(
-        _ctx(proposed_action=np.array([0.0, 0.0, size_raw, 0.0], dtype=np.float32))
+        _ctx(
+            proposed_action=np.array(
+                [0.0, 0.0, size_raw, 0.0], dtype=np.float32
+            )
+        )
     )
     assert allow is expected_allow

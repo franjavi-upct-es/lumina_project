@@ -16,7 +16,9 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 
 
 @router.get(
-    "/ohlcv/{ticker}", response_model=list[OHLCVResponse], dependencies=[Depends(require_api_key)]
+    "/ohlcv/{ticker}",
+    response_model=list[OHLCVResponse],
+    dependencies=[Depends(require_api_key)],
 )
 async def get_ohlcv(
     ticker: str,
@@ -38,8 +40,12 @@ async def get_ohlcv(
     ]
 
 
-@router.get("/embedding/{kind}/{ticker}", dependencies=[Depends(require_api_key)])
-async def get_embedding(kind: EmbeddingKind, ticker: str, redis: RedisCache = Depends(get_redis)):
+@router.get(
+    "/embedding/{kind}/{ticker}", dependencies=[Depends(require_api_key)]
+)
+async def get_embedding(
+    kind: EmbeddingKind, ticker: str, redis: RedisCache = Depends(get_redis)
+):
     vec = await redis.get_embedding(kind, ticker)
     if vec is None:
         return {"ticker": ticker, "kind": kind, "vector": None}

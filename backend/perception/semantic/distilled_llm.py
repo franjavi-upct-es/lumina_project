@@ -39,7 +39,9 @@ class DistilledFinancialEncoder(nn.Module):
             batch_first=True,
             activation="gelu",
         )
-        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        self.transformer = nn.TransformerEncoder(
+            encoder_layer, num_layers=num_layers
+        )
         self.to_teacher = nn.Linear(hidden_dim, TEACHER_HIDDEN_DIM)
         self.to_embedding = nn.Linear(hidden_dim, output_dim)
 
@@ -49,7 +51,9 @@ class DistilledFinancialEncoder(nn.Module):
         attention_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         b, t = input_ids.shape
-        positions = torch.arange(t, device=input_ids.device).unsqueeze(0).expand(b, t)
+        positions = (
+            torch.arange(t, device=input_ids.device).unsqueeze(0).expand(b, t)
+        )
         h = self.layer_norm(self.token_emb(input_ids) + self.pos_emb(positions))
         pad_mask = None
         if attention_mask is not None:
@@ -106,7 +110,9 @@ class DistilledFinancialEncoder(nn.Module):
         from transformers import AutoTokenizer
 
         if DistilledFinancialEncoder._ig_tokenizer is None:
-            DistilledFinancialEncoder._ig_tokenizer = AutoTokenizer.from_pretrained(TEACHER_MODEL)
+            DistilledFinancialEncoder._ig_tokenizer = (
+                AutoTokenizer.from_pretrained(TEACHER_MODEL)
+            )
         tokenizer = DistilledFinancialEncoder._ig_tokenizer
 
         device = next(self.parameters()).device
@@ -127,7 +133,9 @@ class DistilledFinancialEncoder(nn.Module):
 
         def forward_from_embeds(embeds: torch.Tensor) -> torch.Tensor:
             b, t, _ = embeds.shape
-            positions = torch.arange(t, device=embeds.device).unsqueeze(0).expand(b, t)
+            positions = (
+                torch.arange(t, device=embeds.device).unsqueeze(0).expand(b, t)
+            )
             h = self.layer_norm(embeds + self.pos_emb(positions))
             pad_mask = ~attention_mask.bool()
             h = self.transformer(h, src_key_padding_mask=pad_mask)
@@ -141,7 +149,9 @@ class DistilledFinancialEncoder(nn.Module):
 
         baseline = torch.zeros_like(token_embeds)
         ig = IntegratedGradients(forward_from_embeds)
-        attributions = ig.attribute(token_embeds, baselines=baseline, n_steps=n_steps)
+        attributions = ig.attribute(
+            token_embeds, baselines=baseline, n_steps=n_steps
+        )
         token_scores = attributions.detach().sum(dim=-1).squeeze(0)
 
         token_ids = input_ids.squeeze(0).tolist()

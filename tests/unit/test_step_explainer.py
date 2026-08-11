@@ -20,7 +20,9 @@ from backend.simulation.arena.schemas import (
 from backend.simulation.xai.step_explainer import format_decision
 
 
-def _base_record(*, uncertainty: float = 0.2, confidence: float = 0.8) -> DecisionRecord:
+def _base_record(
+    *, uncertainty: float = 0.2, confidence: float = 0.8
+) -> DecisionRecord:
     return DecisionRecord(
         run_id=uuid4(),
         trajectory_id=0,
@@ -28,7 +30,13 @@ def _base_record(*, uncertainty: float = 0.2, confidence: float = 0.8) -> Decisi
         sim_timestamp=datetime(2024, 1, 15, 14, 32, tzinfo=UTC),
         wall_timestamp=datetime.now(UTC),
         ticker="AAPL",
-        ohlcv={"open": 150, "high": 151, "low": 149, "close": 150.5, "volume": 1e4},
+        ohlcv={
+            "open": 150,
+            "high": 151,
+            "low": 149,
+            "close": 150.5,
+            "volume": 1e4,
+        },
         action_kind=ActionKind.BUY,
         action_vector=[0.4, 0.1, 0.5, 0.2],
         confidence=confidence,
@@ -36,9 +44,13 @@ def _base_record(*, uncertainty: float = 0.2, confidence: float = 0.8) -> Decisi
         state_artifact_path="x",
         attribution=AttributionPayload(
             cross_modal=CrossModalWeights(price=0.32, news=0.51, graph=0.17),
-            tft_vsn_top=[VSNWeight(feature="rsi_14", weight=0.41, state="overbought")],
+            tft_vsn_top=[
+                VSNWeight(feature="rsi_14", weight=0.41, state="overbought")
+            ],
             gat_edges_top=[
-                GATEdgeCoefficient(source_ticker="AAPL", target_ticker="MSFT", coefficient=0.72)
+                GATEdgeCoefficient(
+                    source_ticker="AAPL", target_ticker="MSFT", coefficient=0.72
+                )
             ],
         ),
         mc_seed=42,
@@ -70,7 +82,9 @@ def test_format_decision_with_divergence() -> None:
     )
     exp = format_decision(record, divergence=div)
     assert "VS:  T2" in exp.text
-    assert "SELL" in exp.text or "HOLD" in exp.text  # peer direction was negative
+    assert (
+        "SELL" in exp.text or "HOLD" in exp.text
+    )  # peer direction was negative
 
 
 def test_tags_overbought() -> None:

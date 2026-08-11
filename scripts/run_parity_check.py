@@ -36,9 +36,13 @@ _REQUIRED_CHECKPOINTS = {
 class V2LSTM(nn.Module):
     """V2 LSTM Baseline architecture."""
 
-    def __init__(self, input_dim: int = 5, hidden_dim: int = 64, num_layers: int = 2):
+    def __init__(
+        self, input_dim: int = 5, hidden_dim: int = 64, num_layers: int = 2
+    ):
         super().__init__()
-        self.lstm = nn.LSTM(input_dim, hidden_dim, num_layers=num_layers, batch_first=True)
+        self.lstm = nn.LSTM(
+            input_dim, hidden_dim, num_layers=num_layers, batch_first=True
+        )
         self.head = nn.Linear(hidden_dim, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -76,7 +80,9 @@ def main() -> int:
     parser.add_argument("--head-epochs", type=int, default=10)
     parser.add_argument("--start", default="2018-01-01")
     parser.add_argument("--end", default="2024-12-31")
-    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--device", default="cuda" if torch.cuda.is_available() else "cpu"
+    )
     args = parser.parse_args()
 
     missing = [p for p in _REQUIRED_CHECKPOINTS.values() if not p.exists()]
@@ -95,13 +101,21 @@ def main() -> int:
     tft = TemporalFusionTransformer()
     # Handle the fact that some checkpoints might be raw state_dicts or wrapped in metadata dicts
     tft_data = torch.load(
-        _REQUIRED_CHECKPOINTS["temporal"], map_location=args.device, weights_only=True
+        _REQUIRED_CHECKPOINTS["temporal"],
+        map_location=args.device,
+        weights_only=True,
     )
-    tft.load_state_dict(tft_data.get("model", tft_data) if isinstance(tft_data, dict) else tft_data)
+    tft.load_state_dict(
+        tft_data.get("model", tft_data)
+        if isinstance(tft_data, dict)
+        else tft_data
+    )
 
     semantic = DistilledFinancialEncoder()
     semantic_data = torch.load(
-        _REQUIRED_CHECKPOINTS["semantic"], map_location=args.device, weights_only=True
+        _REQUIRED_CHECKPOINTS["semantic"],
+        map_location=args.device,
+        weights_only=True,
     )
     semantic.load_state_dict(
         semantic_data.get("model", semantic_data)
@@ -111,10 +125,14 @@ def main() -> int:
 
     graph = GraphEncoder()
     graph_data = torch.load(
-        _REQUIRED_CHECKPOINTS["structural"], map_location=args.device, weights_only=True
+        _REQUIRED_CHECKPOINTS["structural"],
+        map_location=args.device,
+        weights_only=True,
     )
     graph.load_state_dict(
-        graph_data.get("model", graph_data) if isinstance(graph_data, dict) else graph_data
+        graph_data.get("model", graph_data)
+        if isinstance(graph_data, dict)
+        else graph_data
     )
 
     nexus = DeepFusionNexus()
@@ -126,7 +144,9 @@ def main() -> int:
 
     v2_model = V2LSTM()
     v2_data = torch.load(
-        _REQUIRED_CHECKPOINTS["v2_baseline"], map_location=args.device, weights_only=True
+        _REQUIRED_CHECKPOINTS["v2_baseline"],
+        map_location=args.device,
+        weights_only=True,
     )
     v2_model.load_state_dict(
         v2_data.get("model", v2_data) if isinstance(v2_data, dict) else v2_data
@@ -134,7 +154,9 @@ def main() -> int:
 
     # In a real scenario, we'd use actual data from TimescaleDB
     logger.info("Building data loaders (synthetic mode)...")
-    train_loader = DataLoader(ParityDataset(n_samples=2000), batch_size=32, shuffle=True)
+    train_loader = DataLoader(
+        ParityDataset(n_samples=2000), batch_size=32, shuffle=True
+    )
     val_loader = DataLoader(ParityDataset(n_samples=500), batch_size=32)
 
     checker = ParityCheck(
