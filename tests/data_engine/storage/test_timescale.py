@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -80,3 +81,70 @@ async def test_get_historical_window_preserves_polars_dataframe(
 
     assert df.to_dicts() == [_row()]
     assert conn.calls[0][1] == (timedelta(minutes=1), "AAPL", start, end)
+
+
+@pytest.mark.asyncio
+async def test_arena_run_storage_owns_insert_and_lookup_sql(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_id = uuid4()
+    created_at = datetime(2024, 2, 1, tzinfo=UTC)
+    row = {
+        "run_id": run_id,
+        "status": "pending",
+        "ticker": "SPY",
+        "start_date": created_at,
+        "end_date": created_at + timedelta(days=1),
+        "n_trajectories": 2,
+        "mc_seeds": [1, 2],
+        "playback_multiplier": 1.0,
+        "created_at": created_at,
+        "completed_at": None,
+        "failure_reason": None,
+    }
+    store = TimescaleStore()
+    conn = FakeConnection([row])
+    _patch_connection(monkeypatch, store, conn)
+
+    await store.insert_arena_run(
+        run_id=run_id,
+        status="pending",
+        ticker="SPY",
+        start_date=row["start_date"],
+        end_date=row["end_date"],
+        n_trajectories=2,
+        mc_seeds=[1, 2],
+        playback_multiplier=1.0,
+        created_at=created_at,
+    )
+    result = await store.get_arena_run(run_id)
+
+    assert result == row
+    insert_query, insert_args = conn.calls[0]
+    assert "INSERT INTO arena_runs" in insert_query
+    assert insert_args[0] == run_id
+    select_query, select_args = conn.calls[1]
+    assert "FROM arena_runs WHERE run_id = $1" in select_query
+    assert select_args == (run_id,)
+
+
+@pytest.mark.asyncio
+async def test_arena_decision_query_keeps_pagination_parameterized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_id = uuid4()
+    store = TimescaleStore()
+    conn = FakeConnection([])
+    _patch_connection(monkeypatch, store, conn)
+
+    await store.get_arena_decisions(
+        run_id,
+        trajectory_id=7,
+        limit=25,
+        offset=50,
+    )
+
+    query, args = conn.calls[0]
+    assert "trajectory_id = $2" in query
+    assert "LIMIT $3 OFFSET $4" in query
+    assert args == (run_id, 7, 25, 50)

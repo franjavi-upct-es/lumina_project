@@ -286,6 +286,148 @@ class TimescaleStore:
             rows = await conn.fetch(query, limit)
         return [dict(r) for r in rows]
 
+    async def insert_arena_run(
+        self,
+        *,
+        run_id: UUID,
+        status: str,
+        ticker: str,
+        start_date: datetime,
+        end_date: datetime,
+        n_trajectories: int,
+        mc_seeds: list[int],
+        playback_multiplier: float,
+        created_at: datetime,
+        completed_at: datetime | None = None,
+        failure_reason: str | None = None,
+    ) -> None:
+        """Persist one Arena run without exposing the connection pool."""
+        query = """
+            INSERT INTO arena_runs (
+                run_id, status, ticker, start_date, end_date,
+                n_trajectories, mc_seeds, playback_multiplier,
+                created_at, completed_at, failure_reason
+            ) VALUES (
+                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+            )
+        """
+        async with self._conn() as conn:
+            await conn.execute(
+                query,
+                run_id,
+                status,
+                ticker,
+                start_date,
+                end_date,
+                n_trajectories,
+                mc_seeds,
+                playback_multiplier,
+                created_at,
+                completed_at,
+                failure_reason,
+            )
+
+    async def list_arena_runs(
+        self, *, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT run_id, status, ticker, start_date, end_date,
+                   n_trajectories, mc_seeds, playback_multiplier,
+                   created_at, completed_at, failure_reason
+            FROM arena_runs
+            ORDER BY created_at DESC
+            LIMIT $1 OFFSET $2
+        """
+        async with self._conn() as conn:
+            rows = await conn.fetch(query, limit, offset)
+        return [dict(row) for row in rows]
+
+    async def get_arena_run(self, run_id: UUID) -> dict[str, Any] | None:
+        query = """
+            SELECT run_id, status, ticker, start_date, end_date,
+                   n_trajectories, mc_seeds, playback_multiplier,
+                   created_at, completed_at, failure_reason
+            FROM arena_runs WHERE run_id = $1
+        """
+        async with self._conn() as conn:
+            row = await conn.fetchrow(query, run_id)
+        return None if row is None else dict(row)
+
+    async def get_arena_decisions(
+        self,
+        run_id: UUID,
+        *,
+        trajectory_id: int | None,
+        limit: int,
+        offset: int,
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT record_id, run_id, trajectory_id, step_index,
+                   sim_timestamp, wall_timestamp, ticker, ohlcv,
+                   action_kind, action_vector, confidence, uncertainty,
+                   realized_reward, state_artifact_path, attribution, mc_seed
+            FROM arena_decision_records
+            WHERE run_id = $1
+        """
+        params: list[Any] = [run_id]
+        if trajectory_id is not None:
+            query += " AND trajectory_id = $2"
+            params.append(trajectory_id)
+        limit_pos = len(params) + 1
+        offset_pos = len(params) + 2
+        query += (
+            f" ORDER BY step_index ASC LIMIT ${limit_pos} OFFSET ${offset_pos}"
+        )
+        params.extend([limit, offset])
+        async with self._conn() as conn:
+            rows = await conn.fetch(query, *params)
+        return [dict(row) for row in rows]
+
+    async def get_arena_divergences(
+        self, run_id: UUID, *, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT run_id, step_index, sim_timestamp,
+                   best_trajectory_id, worst_trajectory_id,
+                   best_action_vector, worst_action_vector,
+                   action_l2_distance, best_subsequent_sharpe,
+                   worst_subsequent_sharpe, sharpe_delta
+            FROM arena_divergence_points
+            WHERE run_id = $1
+            ORDER BY step_index ASC LIMIT $2 OFFSET $3
+        """
+        async with self._conn() as conn:
+            rows = await conn.fetch(query, run_id, limit, offset)
+        return [dict(row) for row in rows]
+
+    async def get_arena_explanations(
+        self, run_id: UUID, *, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT record_id, text, tags
+            FROM arena_step_explanations
+            WHERE run_id = $1
+            ORDER BY record_id LIMIT $2 OFFSET $3
+        """
+        async with self._conn() as conn:
+            rows = await conn.fetch(query, run_id, limit, offset)
+        return [dict(row) for row in rows]
+
+    async def get_arena_pairs(
+        self, run_id: UUID, *, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT pair_id, run_id, divergence_step_index, sim_timestamp,
+                   state_artifact_path, good_action_vector, bad_action_vector,
+                   good_outcome_sharpe, bad_outcome_sharpe, confidence_score
+            FROM arena_counterfactual_pairs
+            WHERE run_id = $1
+            ORDER BY confidence_score DESC LIMIT $2 OFFSET $3
+        """
+        async with self._conn() as conn:
+            rows = await conn.fetch(query, run_id, limit, offset)
+        return [dict(row) for row in rows]
+
     async def health_check(self) -> dict:
         t0 = time.perf_counter()
         try:

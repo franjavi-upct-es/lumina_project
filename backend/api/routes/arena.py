@@ -42,7 +42,12 @@ from fastapi import (
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from backend.api.deps import authorize_websocket, get_redis, get_timescale, require_api_key
+from backend.api.deps import (
+    authorize_websocket,
+    get_redis,
+    get_timescale,
+    require_api_key,
+)
 from backend.config.constants import (
     ARENA_DEFAULT_TRAJECTORIES,
     ARENA_MAX_TRAJECTORIES,
@@ -106,11 +111,16 @@ async def start_run(
 ) -> ArenaRunCreatedResponse:
     """Enqueue an arena run; return immediately with the new run_id."""
     if req.end_date <= req.start_date:
-        raise HTTPException(status_code=400, detail="end_date must be after start_date")
+        raise HTTPException(
+            status_code=400, detail="end_date must be after start_date"
+        )
 
     seeds = req.mc_seeds
     if seeds is None:
-        seeds = [int.from_bytes(os.urandom(4), "big") for _ in range(req.n_trajectories)]
+        seeds = [
+            int.from_bytes(os.urandom(4), "big")
+            for _ in range(req.n_trajectories)
+        ]
     elif len(seeds) != req.n_trajectories:
         raise HTTPException(
             status_code=400,
@@ -132,7 +142,19 @@ async def start_run(
     )
 
     # 1. Persist metadata to the DB so GET endpoints can find it.
-    await _insert_run_metadata(timescale, metadata)
+    await timescale.insert_arena_run(
+        run_id=metadata.run_id,
+        status=metadata.status.value,
+        ticker=metadata.ticker,
+        start_date=metadata.start_date,
+        end_date=metadata.end_date,
+        n_trajectories=metadata.n_trajectories,
+        mc_seeds=list(metadata.mc_seeds),
+        playback_multiplier=float(metadata.playback_multiplier),
+        created_at=metadata.created_at,
+        completed_at=metadata.completed_at,
+        failure_reason=metadata.failure_reason,
+    )
     # 2. Stash the original request in Redis so a worker can pick it up.
     await redis.client.set(
         _REDIS_REQUEST_PREFIX + str(metadata.run_id),
@@ -146,7 +168,9 @@ async def start_run(
         metadata.n_trajectories,
         metadata.playback_multiplier,
     )
-    return ArenaRunCreatedResponse(run_id=metadata.run_id, status=ArenaRunStatus.PENDING)
+    return ArenaRunCreatedResponse(
+        run_id=metadata.run_id, status=ArenaRunStatus.PENDING
+    )
 
 
 # ----------------------------------------------------------------------
@@ -162,19 +186,7 @@ async def list_runs(
     offset: int = Query(default=0, ge=0),
     timescale: TimescaleStore = Depends(get_timescale),
 ) -> list[ArenaRunMetadata]:
-    async with timescale._conn() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT run_id, status, ticker, start_date, end_date,
-                   n_trajectories, mc_seeds, playback_multiplier,
-                   created_at, completed_at, failure_reason
-            FROM arena_runs
-            ORDER BY created_at DESC
-            LIMIT $1 OFFSET $2
-            """,
-            limit,
-            offset,
-        )
+    rows = await timescale.list_arena_runs(limit=limit, offset=offset)
     return [_row_to_run_metadata(r) for r in rows]
 
 
@@ -187,16 +199,7 @@ async def get_run(
     run_id: UUID,
     timescale: TimescaleStore = Depends(get_timescale),
 ) -> ArenaRunMetadata:
-    async with timescale._conn() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT run_id, status, ticker, start_date, end_date,
-                   n_trajectories, mc_seeds, playback_multiplier,
-                   created_at, completed_at, failure_reason
-            FROM arena_runs WHERE run_id = $1
-            """,
-            run_id,
-        )
+    row = await timescale.get_arena_run(run_id)
     if row is None:
         raise HTTPException(status_code=404, detail="run_id not found")
     return _row_to_run_metadata(row)
@@ -214,24 +217,12 @@ async def get_decisions(
     offset: int = Query(default=0, ge=0),
     timescale: TimescaleStore = Depends(get_timescale),
 ) -> list[DecisionRecord]:
-    query = """
-        SELECT record_id, run_id, trajectory_id, step_index,
-               sim_timestamp, wall_timestamp, ticker, ohlcv,
-               action_kind, action_vector, confidence, uncertainty,
-               realized_reward, state_artifact_path, attribution, mc_seed
-        FROM arena_decision_records
-        WHERE run_id = $1
-    """
-    params: list = [run_id]
-    if trajectory_id is not None:
-        query += " AND trajectory_id = $2"
-        params.append(trajectory_id)
-    limit_pos = len(params) + 1
-    offset_pos = len(params) + 2
-    query += f" ORDER BY step_index ASC LIMIT ${limit_pos} OFFSET ${offset_pos}"
-    params.extend([limit, offset])
-    async with timescale._conn() as conn:
-        rows = await conn.fetch(query, *params)
+    rows = await timescale.get_arena_decisions(
+        run_id,
+        trajectory_id=trajectory_id,
+        limit=limit,
+        offset=offset,
+    )
     return [_row_to_decision_record(r) for r in rows]
 
 
@@ -246,22 +237,9 @@ async def get_divergences(
     offset: int = Query(default=0, ge=0),
     timescale: TimescaleStore = Depends(get_timescale),
 ) -> list[DivergencePoint]:
-    async with timescale._conn() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT run_id, step_index, sim_timestamp,
-                   best_trajectory_id, worst_trajectory_id,
-                   best_action_vector, worst_action_vector,
-                   action_l2_distance, best_subsequent_sharpe,
-                   worst_subsequent_sharpe, sharpe_delta
-            FROM arena_divergence_points
-            WHERE run_id = $1
-            ORDER BY step_index ASC LIMIT $2 OFFSET $3
-            """,
-            run_id,
-            limit,
-            offset,
-        )
+    rows = await timescale.get_arena_divergences(
+        run_id, limit=limit, offset=offset
+    )
     return [
         DivergencePoint(
             run_id=r["run_id"],
@@ -291,20 +269,13 @@ async def get_explanations(
     offset: int = Query(default=0, ge=0),
     timescale: TimescaleStore = Depends(get_timescale),
 ) -> list[StepExplanation]:
-    async with timescale._conn() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT record_id, text, tags
-            FROM arena_step_explanations
-            WHERE run_id = $1
-            ORDER BY record_id LIMIT $2 OFFSET $3
-            """,
-            run_id,
-            limit,
-            offset,
-        )
+    rows = await timescale.get_arena_explanations(
+        run_id, limit=limit, offset=offset
+    )
     return [
-        StepExplanation(record_id=r["record_id"], text=r["text"], tags=list(r["tags"] or []))
+        StepExplanation(
+            record_id=r["record_id"], text=r["text"], tags=list(r["tags"] or [])
+        )
         for r in rows
     ]
 
@@ -320,20 +291,7 @@ async def get_pairs(
     offset: int = Query(default=0, ge=0),
     timescale: TimescaleStore = Depends(get_timescale),
 ) -> list[CounterfactualPair]:
-    async with timescale._conn() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT pair_id, run_id, divergence_step_index, sim_timestamp,
-                   state_artifact_path, good_action_vector, bad_action_vector,
-                   good_outcome_sharpe, bad_outcome_sharpe, confidence_score
-            FROM arena_counterfactual_pairs
-            WHERE run_id = $1
-            ORDER BY confidence_score DESC LIMIT $2 OFFSET $3
-            """,
-            run_id,
-            limit,
-            offset,
-        )
+    rows = await timescale.get_arena_pairs(run_id, limit=limit, offset=offset)
     return [
         CounterfactualPair(
             pair_id=r["pair_id"],
@@ -403,7 +361,9 @@ async def live_stream(websocket: WebSocket, run_id: UUID) -> None:
         # ``socket_timeout`` to 5 s, so a blocking read raises ``TimeoutError``
         # on an idle channel. ``get_message`` returns ``None`` on timeout.
         while True:
-            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            message = await pubsub.get_message(
+                ignore_subscribe_messages=True, timeout=1.0
+            )
             if message is None or message.get("type") != "message":
                 continue
             data = message.get("data")
@@ -424,32 +384,6 @@ async def live_stream(websocket: WebSocket, run_id: UUID) -> None:
 # ----------------------------------------------------------------------
 # Internal helpers
 # ----------------------------------------------------------------------
-async def _insert_run_metadata(timescale: TimescaleStore, metadata: ArenaRunMetadata) -> None:
-    async with timescale._conn() as conn:
-        await conn.execute(
-            """
-            INSERT INTO arena_runs (
-                run_id, status, ticker, start_date, end_date,
-                n_trajectories, mc_seeds, playback_multiplier,
-                created_at, completed_at, failure_reason
-            ) VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
-            )
-            """,
-            metadata.run_id,
-            metadata.status.value,
-            metadata.ticker,
-            metadata.start_date,
-            metadata.end_date,
-            metadata.n_trajectories,
-            list(metadata.mc_seeds),
-            float(metadata.playback_multiplier),
-            metadata.created_at,
-            metadata.completed_at,
-            metadata.failure_reason,
-        )
-
-
 def _row_to_run_metadata(row) -> ArenaRunMetadata:
     return ArenaRunMetadata(
         run_id=row["run_id"],
@@ -478,12 +412,16 @@ def _row_to_decision_record(row) -> DecisionRecord:
         sim_timestamp=row["sim_timestamp"],
         wall_timestamp=row["wall_timestamp"],
         ticker=row["ticker"],
-        ohlcv=row["ohlcv"] if isinstance(row["ohlcv"], dict) else json.loads(row["ohlcv"]),
+        ohlcv=row["ohlcv"]
+        if isinstance(row["ohlcv"], dict)
+        else json.loads(row["ohlcv"]),
         action_kind=row["action_kind"],
         action_vector=list(row["action_vector"]),
         confidence=float(row["confidence"]),
         uncertainty=float(row["uncertainty"]),
-        realized_reward=None if row["realized_reward"] is None else float(row["realized_reward"]),
+        realized_reward=None
+        if row["realized_reward"] is None
+        else float(row["realized_reward"]),
         state_artifact_path=row["state_artifact_path"],
         attribution=raw_attribution,
         mc_seed=int(row["mc_seed"]),
