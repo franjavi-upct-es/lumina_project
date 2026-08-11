@@ -173,41 +173,65 @@ class LuminaTradingEnv(gym.Env):
         ep = self._episode
         assert ep is not None
 
-        # --- Safety Arbitration (Live-alignment) -----------------------
-        uncertainty = float(ep["uncertainties"][min(self._t, len(ep["uncertainties"]) - 1)])
-        # Current position is needed by rules; build a minimal context.
-        ctx = SafetyContext(
-            proposed_action=action,
-            current_position=self._position,
-            equity=self._equity,
-            peak_equity=self._peak_equity,
-            uncertainty=uncertainty,
-            kill_switch_state="NORMAL",  # Always normal in training unless forced
+        # --- Safety enforcement ----------------------------------------
+        uncertainty = float(
+            ep["uncertainties"][min(self._t, len(ep["uncertainties"]) - 1)]
         )
-        decision = self.arbitrator.evaluate(ctx)
-
-        # If vetoed, we replace the action with the arbitrator's safe target.
-        # Note: the decoder is still called so we can simulate the trade.
-        if not decision.approved:
-            # Override target direction in the raw action for trade simulation.
-            # We assume direction=0 sizing=0 (flat) from the arbitrator.
-            action = action.copy()
-            action[0] = 0.0
-            action[2] = -1.0  # factor -> 0
-
-        direction, urgency, size_factor, stop_atr = self._decode_action(action)
-        target_position = direction * size_factor
+        if self.config.safety_mode == "project":
+            # Training mode: clamp into the feasible set and execute *that*,
+            # so the recorded action matches the executed one (no penalty,
+            # no override). See EnvConfig.safety_mode.
+            vetoed = False
+            direction, urgency, size_factor, stop_atr = self._decode_action(
+                action
+            )
+            size_factor = min(size_factor, self.config.max_size_per_trade)
+            target_position = float(
+                np.clip(
+                    direction * size_factor,
+                    -self.config.max_position,
+                    self.config.max_position,
+                )
+            )
+        else:
+            # Live-alignment mode: full arbitrator with veto + penalty.
+            ctx = SafetyContext(
+                proposed_action=action,
+                current_position=self._position,
+                equity=self._equity,
+                peak_equity=self._peak_equity,
+                uncertainty=uncertainty,
+                kill_switch_state="NORMAL",  # Always normal in training unless forced
+            )
+            decision = self.arbitrator.evaluate(ctx)
+            vetoed = not decision.approved
+            # If vetoed, we replace the action with the arbitrator's safe target.
+            # Note: the decoder is still called so we can simulate the trade.
+            if vetoed:
+                # Override target direction in the raw action for trade simulation.
+                # We assume direction=0 sizing=0 (flat) from the arbitrator.
+                action = action.copy()
+                action[0] = 0.0
+                action[2] = -1.0  # factor -> 0
+            direction, urgency, size_factor, stop_atr = self._decode_action(
+                action
+            )
+            target_position = direction * size_factor
 
         price_now = float(ep["prices"][self._t])
         next_t = min(self._t + 1, len(ep["prices"]) - 1)
         price_next = float(ep["prices"][next_t])
         recent_vol = float(
-            ep.get("volatility", [0.01])[min(self._t, len(ep.get("volatility", [0.01])) - 1)]
+            ep.get("volatility", [0.01])[
+                min(self._t, len(ep.get("volatility", [0.01])) - 1)
+            ]
         )
 
         # --- Trade execution -------------------------------------------
         delta = target_position - self._position
-        slippage = self.config.base_slippage_bps * (1.0 + max(urgency, 0.0)) / 1e4
+        slippage = (
+            self.config.base_slippage_bps * (1.0 + max(urgency, 0.0)) / 1e4
+        )
         commission = self.config.commission_bps / 1e4
         traded_notional = abs(delta) * self._equity
         cost = traded_notional * (slippage + commission)

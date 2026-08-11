@@ -9,9 +9,11 @@ three operations the rest of the system needs:
     evaluate_actions(state, action) → log_prob, entropy  # for PPO updates
     value(state) → V(s)                                  # for advantage est.
 
-The MC-Dropout pathway used by the Uncertainty Gate is the *same* sampler;
-we simply call ``sample()`` N times with the trunk in train() mode so dropout
-remains active. The std-dev across the N action samples is the gate's input.
+The MC-Dropout pathway used by the Uncertainty Gate calls ``sample()`` with
+``deterministic=True`` while the trunk is in train mode. The standard
+deviation therefore measures changes caused by dropout masks (epistemic
+uncertainty), not random draws from the action distribution (aleatoric
+exploration noise).
 """
 
 from __future__ import annotations

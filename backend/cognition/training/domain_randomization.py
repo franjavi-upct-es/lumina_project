@@ -28,6 +28,7 @@ encoder checkpoints.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import mlflow
@@ -36,6 +37,7 @@ from loguru import logger
 
 from backend.cognition.agent.ppo_agent import PPOAgent
 from backend.simulation.environments.base_env import LuminaTradingEnv
+from backend.simulation.environments.vector_env import VectorizedTradingEnv
 from backend.simulation.generators.adversarial import AdversarialGenerator
 
 
@@ -49,6 +51,11 @@ class DRConfig:
     """PPO update cadence. 2048 matches the PPO paper's default."""
     rolling_window: int = 100
     """How many recent episode rewards to average for the acceptance gate."""
+    num_envs: int = 1
+    """Number of parallel environments. ``1`` keeps the original single-env
+    loop; ``> 1`` collects rollouts from ``num_envs`` envs in lockstep and
+    batches the agent forward pass across them (vectorized path), which raises
+    GPU utilisation. Requires an ``env_factory`` on the runner."""
 
 
 class DomainRandomizationRunner:
@@ -74,12 +81,16 @@ class DomainRandomizationRunner:
         adversarial_generator: AdversarialGenerator,
         config: DRConfig | None = None,
         rng: np.random.Generator | None = None,
+        env_factory: Callable[[], LuminaTradingEnv] | None = None,
     ):
         self.env = env
         self.clean = clean_generator
         self.adv = adversarial_generator
         self.config = config or DRConfig()
         self.rng = rng or np.random.default_rng()
+        # Builds a fresh single env (reading the clean/adversarial *mix*) for the
+        # vectorized path. Required when ``config.num_envs > 1``.
+        self.env_factory = env_factory
 
     # ------------------------------------------------------------------
     def _select_generator(self):
@@ -102,6 +113,13 @@ class DomainRandomizationRunner:
         The acceptance gate (mean_reward ≥ 10 by default) is checked by
         the caller via :class:`SpartanCurriculum`.
         """
+        if self.config.num_envs > 1:
+            if self.env_factory is None:
+                raise ValueError(
+                    "DRConfig.num_envs > 1 requires an env_factory on the runner."
+                )
+            return self._run_vectorized(agent, episodes)
+
         rolling_rewards: deque[float] = deque(maxlen=self.config.rolling_window)
         n_updates = 0
         steps_since_update = 0
@@ -112,8 +130,12 @@ class DomainRandomizationRunner:
             episode_reward = 0.0
             done = False
             while not done:
-                action, log_prob, value, uncertainty, _vetoed = agent.act(obs)
-                next_obs, reward, terminated, truncated, _info = self.env.step(action)
+                action, log_prob, value, uncertainty, _vetoed = agent.act(
+                    obs, apply_gate=False
+                )
+                next_obs, reward, terminated, truncated, _info = self.env.step(
+                    action
+                )
                 done = bool(terminated or truncated)
                 agent.record(
                     state=obs,
@@ -143,7 +165,9 @@ class DomainRandomizationRunner:
             rolling_rewards.append(episode_reward)
             if (ep_idx + 1) % 10 == 0:
                 mean_r = float(np.mean(rolling_rewards))
-                logger.info(f"DR ep {ep_idx + 1}/{episodes}: rolling mean R={mean_r:.2f}")
+                logger.info(
+                    f"DR ep {ep_idx + 1}/{episodes}: rolling mean R={mean_r:.2f}"
+                )
                 mlflow.log_metric("dr_rolling_reward", mean_r, step=ep_idx + 1)
 
         # Final flush of any remaining transitions.

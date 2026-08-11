@@ -177,9 +177,14 @@ async def main():
     logger.info(f"Training device: {device}")
 
     env = MultiAssetTradingEnv(ticker_data, initial_capital=100.0)
-    policy = PolicyNetwork(state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM)
+    policy = PolicyNetwork(
+        state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM
+    )
     agent = PPOAgent(
-        policy, UncertaintyGate(), config=PPOConfig(lr=1e-3, batch_size=512), device=device
+        policy,
+        UncertaintyGate(),
+        config=PPOConfig(lr=1e-3, batch_size=512),
+        device=device,
     )
 
     # 3. Training Loop (Single long episode per "generation")
@@ -187,7 +192,9 @@ async def main():
     history_equity = []
     n_tickers = len(env.tickers)
 
-    logger.info(f"Starting multi-asset training for {n_generations} generations...")
+    logger.info(
+        f"Starting multi-asset training for {n_generations} generations..."
+    )
 
     for gen in range(n_generations):
         env.reset()
@@ -197,7 +204,9 @@ async def main():
         while not done:
             # Batched act: one forward pass for all tickers × MC samples
             obs_batch = env._get_obs_all()  # (n_tickers, D)
-            actions, log_probs, values, uncertainties, _vetoed = agent.act_batch(obs_batch)
+            actions, log_probs, values, uncertainties, _vetoed = (
+                agent.act_batch(obs_batch, apply_gate=False)
+            )
 
             for j in range(n_tickers):
                 env.step(actions[j], j)
@@ -243,13 +252,17 @@ async def main():
             plt.subplot(2, 1, 1)
             plt.plot(env.timeline, gen_equity, label="Portfolio Equity")
             plt.yscale("log")
-            plt.title(f"Century-Long Multi-Asset Portfolio ($100 to ${env.equity:.2f})")
+            plt.title(
+                f"Century-Long Multi-Asset Portfolio ($100 to ${env.equity:.2f})"
+            )
             plt.ylabel("Equity ($) - Log Scale")
             plt.grid(True)
 
             plt.subplot(2, 1, 2)
             for j, t in enumerate(env.tickers):
-                plt.plot(env.timeline, env.price_matrix[:, j], label=t, alpha=0.5)
+                plt.plot(
+                    env.timeline, env.price_matrix[:, j], label=t, alpha=0.5
+                )
             plt.yscale("log")
             plt.ylabel("Asset Prices - Log Scale")
             plt.legend(ncol=3, fontsize="small")
@@ -257,7 +270,9 @@ async def main():
 
             plt.tight_layout()
             plt.savefig("portfolio_mess_results.png")
-            logger.success("Portfolio results saved to portfolio_mess_results.png")
+            logger.success(
+                "Portfolio results saved to portfolio_mess_results.png"
+            )
 
 
 if __name__ == "__main__":

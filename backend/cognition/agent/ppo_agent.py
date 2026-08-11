@@ -33,6 +33,7 @@ Notes specific to Lumina V3
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -104,7 +105,9 @@ class RolloutBuffer:
     dones: list = field(default_factory=list)
     uncertainties: list = field(default_factory=list)
 
-    def add(self, state, action, log_prob, value, reward, done, uncertainty) -> None:
+    def add(
+        self, state, action, log_prob, value, reward, done, uncertainty
+    ) -> None:
         self.states.append(state)
         self.actions.append(action)
         self.log_probs.append(log_prob)
@@ -150,6 +153,8 @@ class PPOAgent:
         device: str = "cuda",
         mc_samples: int = MC_DROPOUT_SAMPLES,
     ):
+        if mc_samples < 1:
+            raise ValueError("mc_samples must be at least 1")
         self.policy = policy.to(device)
         self.gate = uncertainty_gate
         self.config = config or PPOConfig()

@@ -44,17 +44,44 @@ from loguru import logger
 from backend.cognition.agent.ppo_agent import PPOAgent
 from backend.simulation.environments.base_env import LuminaTradingEnv
 from backend.simulation.environments.reward_functions import IncrementalSharpe
+from backend.simulation.environments.vector_env import VectorizedTradingEnv
 
 
 @dataclass
 class SharpeOptimizerConfig:
     eval_every_n_episodes: int = 50
-    eval_episodes: int = 10
+    eval_episodes: int = 30
+    """Held-out episodes per evaluation. Higher = less noisy OOS estimate."""
+    eval_seed: int = 12345
+    """Fixed seed for the eval generator so every checkpoint is scored on
+    the *same* held-out episodes (comparable across the run)."""
+    smoothing_window: int = 3
+    """Number of recent OOS evals averaged for best-checkpoint selection.
+    Smooths out single-eval spikes."""
+    improvement_margin: float = 0.0
+    """A new (smoothed) eval must beat the incumbent best by at least this
+    margin to be accepted. Guards against churn on noise."""
+    patience: int = 5
+    """Stop after this many consecutive evals without improvement."""
+    min_episodes: int = 100
+    """Never early-stop before this many episodes have run."""
     entropy_start: float = 0.01
     entropy_end: float = 0.001
+    target_kl: float | None = 0.05
+    """Per-update KL trust region for Phase C. The global PPO default
+    (0.2) is loose enough to permit catastrophic drift over a long run;
+    tighten it here. ``None`` leaves the agent's own value untouched."""
     checkpoint_path: Path = Path("models/agent/best_sharpe.pt")
     annualisation_periods: float = 252.0 * 390.0
     """Number of decision steps per year. NYSE: 252 trading days × 390 minutes."""
+    num_envs: int = 1
+    """Parallel environments for training collection. ``1`` keeps the original
+    per-episode loop; ``> 1`` batches the agent forward pass across ``num_envs``
+    envs (vectorized rollouts) to raise GPU utilisation. Requires an
+    ``env_factory`` on the optimizer. Evaluation always stays single-env and
+    deterministic, so OOS scoring/best-checkpoint selection are unaffected."""
+    update_every_n_steps: int = 2048
+    """PPO update cadence (total transitions) for the vectorized path."""
 
 
 class SharpeOptimizer:
@@ -65,11 +92,15 @@ class SharpeOptimizer:
         env: LuminaTradingEnv,
         eval_generator,
         config: SharpeOptimizerConfig | None = None,
+        env_factory: Callable[[], LuminaTradingEnv] | None = None,
     ):
         self.env = env
         self.eval_gen = eval_generator
         self.config = config or SharpeOptimizerConfig()
         self.config.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        # Builds a fresh training env for the vectorized path (config.num_envs>1).
+        # Evaluation still uses ``self.env`` (single, deterministic).
+        self.env_factory = env_factory
 
     # ------------------------------------------------------------------
     @staticmethod

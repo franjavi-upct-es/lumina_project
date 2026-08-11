@@ -14,7 +14,10 @@ import torch
 
 from backend.cognition.agent.policy_network import PolicyNetwork
 from backend.cognition.agent.ppo_agent import PPOAgent, PPOConfig, RolloutBuffer
-from backend.cognition.agent.uncertainty_gate import UncertaintyGate, UncertaintyGateConfig
+from backend.cognition.agent.uncertainty_gate import (
+    UncertaintyGate,
+    UncertaintyGateConfig,
+)
 from backend.config.constants import ACTION_DIM, NEXUS_OUTPUT_DIM
 
 _STATE_DIM = NEXUS_OUTPUT_DIM + 4
@@ -24,7 +27,9 @@ _STATE_DIM = NEXUS_OUTPUT_DIM + 4
 def agent() -> PPOAgent:
     torch.manual_seed(0)
     policy = PolicyNetwork(state_dim=_STATE_DIM)
-    gate = UncertaintyGate(UncertaintyGateConfig(warmup_steps=0, rolling_window=3))
+    gate = UncertaintyGate(
+        UncertaintyGateConfig(warmup_steps=0, rolling_window=3)
+    )
     return PPOAgent(policy, gate, PPOConfig(), device="cpu")
 
 
