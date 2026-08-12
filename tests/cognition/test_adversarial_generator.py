@@ -13,7 +13,10 @@ import numpy as np
 import pytest
 
 from backend.config.constants import NEXUS_OUTPUT_DIM
-from backend.simulation.generators.adversarial import AdversarialGenerator, WarpType
+from backend.simulation.generators.adversarial import (
+    AdversarialGenerator,
+    WarpType,
+)
 
 
 class _DummyEpisodeGen:
@@ -33,6 +36,45 @@ class _DummyEpisodeGen:
             "volatility": np.full(n, 0.01, dtype=np.float32),
             "uncertainties": np.full(n, 0.30, dtype=np.float32),
         }
+
+
+class _ShortEpisodeGen:
+    """A short episode (24 bars) — below the warps' old 50-bar edge margin."""
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        n = 24
+        return {
+            "prices": np.linspace(100.0, 110.0, n).astype(np.float32),
+            "market_states": np.zeros((n, NEXUS_OUTPUT_DIM), dtype=np.float32),
+            "volatility": np.full(n, 0.01, dtype=np.float32),
+            "uncertainties": np.full(n, 0.30, dtype=np.float32),
+        }
+
+
+@pytest.mark.parametrize("warp", list(WarpType))
+def test_warps_handle_short_episodes(warp: WarpType) -> None:
+    """Short episodes must not produce inverted windows ('negative dimensions').
+
+    Regression: VOL_SPIKE/FLASH_CRASH used ``integers(50, max(51, n-50))`` which
+    gave ``t > n`` for ``n < ~100`` and crashed.
+    """
+    adv = AdversarialGenerator(_ShortEpisodeGen(), rng=np.random.default_rng(0))
+    episode = adv.generate(warp)
+    assert episode["prices"].shape == (24,)
+    assert episode["warp_type"] == warp.value
+
+
+def test_random_warp_short_episode_never_crashes() -> None:
+    """Exercise the random path repeatedly across RNG draws (esp. VOL_SPIKE)."""
+    adv = AdversarialGenerator(
+        _ShortEpisodeGen(), rng=np.random.default_rng(123)
+    )
+    for _ in range(50):
+        ep = adv.random_warp()
+        assert ep["prices"].shape == (24,)
 
 
 @pytest.mark.parametrize("warp", list(WarpType))

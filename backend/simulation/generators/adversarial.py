@@ -83,6 +83,19 @@ class AdversarialGenerator:
         return self.random_warp()
 
     # ------------------------------------------------------------------
+    def _shock_start(self, n: int, margin: int = 50) -> int:
+        """A valid start index for a localised shock window.
+
+        Keeps the shock ``margin`` bars from each end when the episode is long
+        enough, but degrades gracefully for short episodes (the smoke/test path
+        uses ~24-bar episodes) so the window is always non-empty and ordered —
+        the old ``integers(50, max(51, n - 50))`` produced ``t > n`` (and an
+        inverted slice → "negative dimensions") for any ``n`` below ~100.
+        """
+        lo = min(margin, max(0, n - 1))
+        hi = max(lo + 1, n - margin)
+        return int(self.rng.integers(lo, hi))
+
     def generate(self, warp: WarpType) -> dict:
         """Pull one episode from ``base`` and apply the requested warp."""
         episode = next(iter(self.base))
@@ -90,7 +103,7 @@ class AdversarialGenerator:
         n = len(prices)
 
         if warp == WarpType.FLASH_CRASH:
-            t = int(self.rng.integers(50, max(51, n - 50)))
+            t = self._shock_start(n)
             crash_size = float(self.rng.uniform(0.05, 0.15))
             window = slice(t, min(t + 5, n))
             episode["prices"] = prices.copy()
@@ -105,7 +118,7 @@ class AdversarialGenerator:
             episode["prices"][t:] *= np.exp(drift)
 
         elif warp == WarpType.VOL_SPIKE:
-            t = int(self.rng.integers(50, max(51, n - 50)))
+            t = self._shock_start(n)
             window = slice(t, min(t + 20, n))
             episode["volatility"] = episode["volatility"].copy()
             episode["volatility"][window] *= 10.0
@@ -115,14 +128,17 @@ class AdversarialGenerator:
 
         elif warp == WarpType.CORRELATION_BREAK:
             episode["market_states"] = (
-                episode["market_states"] + self.rng.normal(0.0, 0.5, episode["market_states"].shape)
+                episode["market_states"]
+                + self.rng.normal(0.0, 0.5, episode["market_states"].shape)
             ).astype(np.float32)
 
         elif warp == WarpType.SEMANTIC_PANIC:
             t = int(self.rng.integers(0, max(1, n)))
             length = min(30, n - t)
             sem_slice = slice(DIM_PRICE, DIM_PRICE + DIM_SEMANTIC)
-            shock = self.rng.normal(-2.0, 1.0, (length, DIM_SEMANTIC)).astype(np.float32)
+            shock = self.rng.normal(-2.0, 1.0, (length, DIM_SEMANTIC)).astype(
+                np.float32
+            )
             episode["market_states"] = episode["market_states"].copy()
             # Note: this is correct only if NEXUS_OUTPUT_DIM == DIM_FUSED.
             # When the Nexus uses a 256-d head, the SEMANTIC slice does not
@@ -131,7 +147,10 @@ class AdversarialGenerator:
             # channels — the precise channel does not need to be "semantic"
             # for the warp to be useful; it only needs to be a predictable
             # shock pattern the agent must learn to discount.
-            channels = min(sem_slice.stop, episode["market_states"].shape[1]) - sem_slice.start
+            channels = (
+                min(sem_slice.stop, episode["market_states"].shape[1])
+                - sem_slice.start
+            )
             channels = max(0, channels)
             if channels > 0:
                 episode["market_states"][
@@ -146,7 +165,9 @@ class AdversarialGenerator:
         elif warp == WarpType.SILENT_DRIFT:
             drift_per_bar = -1e-3
             drift = np.linspace(0.0, drift_per_bar * n, n)
-            episode["prices"] = prices.copy() * np.exp(np.cumsum(np.full(n, drift_per_bar)))
+            episode["prices"] = prices.copy() * np.exp(
+                np.cumsum(np.full(n, drift_per_bar))
+            )
 
         episode["warp_type"] = warp.value
         return episode

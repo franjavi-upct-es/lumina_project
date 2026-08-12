@@ -473,8 +473,18 @@ class PPOAgent:
         advantages = np.zeros_like(rewards)
         gae = 0.0
         for t in reversed(range(len(rewards))):
-            delta = rewards[t] + self.config.gamma * values[t + 1] * (1.0 - dones[t]) - values[t]
-            gae = delta + self.config.gamma * self.config.gae_lambda * (1.0 - dones[t]) * gae
+            delta = (
+                rewards[t]
+                + self.config.gamma * values[t + 1] * (1.0 - dones[t])
+                - values[t]
+            )
+            gae = (
+                delta
+                + self.config.gamma
+                * self.config.gae_lambda
+                * (1.0 - dones[t])
+                * gae
+            )
             advantages[t] = gae
         returns = advantages + values[:-1]
         return advantages, returns
@@ -483,25 +493,155 @@ class PPOAgent:
     def update(self, last_value: float = 0.0) -> dict[str, Any]:
         """Run ``epochs_per_update`` epochs of PPO over the buffer.
 
+        Single-trajectory path: GAE over the flat buffer (episode boundaries
+        handled by the ``done`` mask), then the shared :meth:`_optimize`.
         Returns a dict of mean metrics for logging.
         """
         if len(self.buffer) < self.config.batch_size:
             return {"skipped": True, "reason": "buffer < batch_size"}
 
         advantages, returns = self.compute_gae(last_value)
-        # Per-batch normalisation: improves stability (Engstrom et al.)
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
-
-        # Move everything to the GPU once.
-        states = torch.from_numpy(np.stack(self.buffer.states)).float().to(self.device)
-        actions = torch.from_numpy(np.stack(self.buffer.actions)).float().to(self.device)
-        old_log_probs = torch.tensor(self.buffer.log_probs, dtype=torch.float32, device=self.device)
-        old_values = torch.tensor(self.buffer.values, dtype=torch.float32, device=self.device)
+        states = (
+            torch.from_numpy(np.stack(self.buffer.states))
+            .float()
+            .to(self.device)
+        )
+        actions = (
+            torch.from_numpy(np.stack(self.buffer.actions))
+            .float()
+            .to(self.device)
+        )
+        old_log_probs = torch.tensor(
+            self.buffer.log_probs, dtype=torch.float32, device=self.device
+        )
+        old_values = torch.tensor(
+            self.buffer.values, dtype=torch.float32, device=self.device
+        )
         adv_t = torch.from_numpy(advantages).to(self.device)
         ret_t = torch.from_numpy(returns).to(self.device)
 
-        n = len(self.buffer)
-        metrics = {
+        metrics = self._optimize(
+            states, actions, old_log_probs, old_values, adv_t, ret_t
+        )
+        self.buffer.clear()
+        return metrics
+
+    # ------------------------------------------------------------------
+    def _compute_gae_vec(
+        self,
+        rewards: np.ndarray,
+        values: np.ndarray,
+        dones: np.ndarray,
+        last_values: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """GAE for ``N`` parallel environments collected over ``T`` steps.
+
+        ``rewards``/``values``/``dones`` are ``(T, N)``; ``last_values`` is
+        ``(N,)`` — the bootstrap value of each env's state *after* the last
+        collected step. Advantages are accumulated independently per column
+        (per env), with the ``done`` mask cutting the bootstrap at episode
+        boundaries (auto-reset envs start a fresh trajectory there).
+        """
+        t_steps, n_envs = rewards.shape
+        advantages = np.zeros((t_steps, n_envs), dtype=np.float32)
+        gae = np.zeros(n_envs, dtype=np.float32)
+        for t in reversed(range(t_steps)):
+            v_next = values[t + 1] if t + 1 < t_steps else last_values
+            nonterminal = 1.0 - dones[t]
+            delta = (
+                rewards[t]
+                + self.config.gamma * v_next * nonterminal
+                - values[t]
+            )
+            gae = (
+                delta
+                + self.config.gamma * self.config.gae_lambda * nonterminal * gae
+            )
+            advantages[t] = gae
+        returns = advantages + values
+        return advantages, returns
+
+    # ------------------------------------------------------------------
+    def update_from_rollout(
+        self,
+        states: np.ndarray,
+        actions: np.ndarray,
+        log_probs: np.ndarray,
+        values: np.ndarray,
+        rewards: np.ndarray,
+        dones: np.ndarray,
+        last_values: np.ndarray,
+    ) -> dict[str, Any]:
+        """PPO update from a vectorized ``(T, N, …)`` rollout.
+
+        Parallel counterpart of :meth:`update`: ``N`` environments stepped for
+        ``T`` steps, batched through ``act_batch``. GAE is computed per-env
+        (:meth:`_compute_gae_vec`), then all ``T·N`` transitions are flattened
+        into one minibatched PPO update (:meth:`_optimize`) — which is what
+        keeps the GPU busy versus the single-env, batch-1 path.
+
+        Shapes: ``states`` ``(T, N, D)``; ``actions`` ``(T, N, A)``;
+        ``log_probs``/``values``/``rewards``/``dones`` ``(T, N)``;
+        ``last_values`` ``(N,)``.
+        """
+        t_steps, n_envs = rewards.shape
+        total = t_steps * n_envs
+        if total < self.config.batch_size:
+            return {"skipped": True, "reason": "rollout < batch_size"}
+
+        advantages, returns = self._compute_gae_vec(
+            rewards, values, dones, last_values
+        )
+        state_dim = states.shape[-1]
+        action_dim = actions.shape[-1]
+        states_t = (
+            torch.from_numpy(states.reshape(total, state_dim))
+            .float()
+            .to(self.device)
+        )
+        actions_t = (
+            torch.from_numpy(actions.reshape(total, action_dim))
+            .float()
+            .to(self.device)
+        )
+        old_log_probs = (
+            torch.from_numpy(log_probs.reshape(total)).float().to(self.device)
+        )
+        old_values = (
+            torch.from_numpy(values.reshape(total)).float().to(self.device)
+        )
+        adv_t = (
+            torch.from_numpy(advantages.reshape(total)).float().to(self.device)
+        )
+        ret_t = torch.from_numpy(returns.reshape(total)).float().to(self.device)
+        return self._optimize(
+            states_t, actions_t, old_log_probs, old_values, adv_t, ret_t
+        )
+
+    # ------------------------------------------------------------------
+    def _optimize(
+        self,
+        states: torch.Tensor,
+        actions: torch.Tensor,
+        old_log_probs: torch.Tensor,
+        old_values: torch.Tensor,
+        advantages: torch.Tensor,
+        returns: torch.Tensor,
+    ) -> dict[str, Any]:
+        """Shared clipped-PPO inner loop over flat ``(B, …)`` tensors.
+
+        Used by both :meth:`update` (single trajectory) and
+        :meth:`update_from_rollout` (vectorized). Inputs are already on
+        ``self.device``; advantages are normalised here. Does not touch the
+        rollout buffer.
+        """
+        # Per-batch advantage normalisation: improves stability (Engstrom et al.)
+        advantages = (advantages - advantages.mean()) / (
+            advantages.std() + 1e-8
+        )
+
+        n = states.shape[0]
+        metrics: dict[str, Any] = {
             "policy_loss": 0.0,
             "value_loss": 0.0,
             "entropy": 0.0,
@@ -516,14 +656,19 @@ class PPOAgent:
             for start in range(0, n, self.config.batch_size):
                 b = idx[start : start + self.config.batch_size]
 
-                new_lp, ent, new_val = self.policy.evaluate_actions(states[b], actions[b])
+                new_lp, ent, new_val = self.policy.evaluate_actions(
+                    states[b], actions[b]
+                )
                 ratio = (new_lp - old_log_probs[b]).exp()
 
                 # --- Clipped policy objective ---
-                surr1 = ratio * adv_t[b]
+                surr1 = ratio * advantages[b]
                 surr2 = (
-                    ratio.clamp(1.0 - self.config.clip_range, 1.0 + self.config.clip_range)
-                    * adv_t[b]
+                    ratio.clamp(
+                        1.0 - self.config.clip_range,
+                        1.0 + self.config.clip_range,
+                    )
+                    * advantages[b]
                 )
                 policy_loss = -torch.min(surr1, surr2).mean()
 
@@ -532,9 +677,11 @@ class PPOAgent:
                     -self.config.clip_range_vf,
                     self.config.clip_range_vf,
                 )
-                v_loss_unclipped = (new_val - ret_t[b]).pow(2)
-                v_loss_clipped = (v_clip - ret_t[b]).pow(2)
-                value_loss = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
+                v_loss_unclipped = (new_val - returns[b]).pow(2)
+                v_loss_clipped = (v_clip - returns[b]).pow(2)
+                value_loss = (
+                    0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
+                )
 
                 # --- Entropy bonus ---
                 entropy_loss = -ent.mean()
@@ -547,7 +694,9 @@ class PPOAgent:
 
                 self.optimizer.zero_grad()
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.policy.parameters(), self.config.max_grad_norm)
+                torch.nn.utils.clip_grad_norm_(
+                    self.policy.parameters(), self.config.max_grad_norm
+                )
                 self.optimizer.step()
 
                 metrics["policy_loss"] += policy_loss.item()
@@ -556,9 +705,22 @@ class PPOAgent:
                 metrics["n_updates"] += 1
 
             # --- Early stop on KL divergence ---
+            # Measure the KL with dropout OFF: the gradient steps above use MC
+            # dropout (the agent's epistemic design), but evaluating the KL under
+            # dropout compares a single stochastic mask against the rollout's
+            # MC-averaged log-probs, which inflates the estimate with sampling
+            # noise and trips the trust region spuriously (every update bailing
+            # at epoch 0). eval() gives the deterministic log-prob, so the early
+            # stop reflects *actual* policy change. Only the diagnostic uses
+            # eval; the optimisation stays MC-dropout.
+            was_training = self.policy.training
+            self.policy.eval()
             with torch.no_grad():
-                new_lp_full, _, _ = self.policy.evaluate_actions(states, actions)
+                new_lp_full, _, _ = self.policy.evaluate_actions(
+                    states, actions
+                )
                 approx_kl = (old_log_probs - new_lp_full).mean().item()
+            self.policy.train(was_training)
             metrics["kl"] = approx_kl
             if approx_kl > 1.5 * self.config.target_kl:
                 logger.warning(
@@ -572,6 +734,4 @@ class PPOAgent:
         n_upd = max(metrics["n_updates"], 1)
         for k in ("policy_loss", "value_loss", "entropy"):
             metrics[k] /= n_upd
-
-        self.buffer.clear()
         return metrics

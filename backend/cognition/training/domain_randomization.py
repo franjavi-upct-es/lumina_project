@@ -182,3 +182,87 @@ class DomainRandomizationRunner:
             "n_episodes": float(len(rewards)),
             "n_updates": float(n_updates),
         }
+
+    # ------------------------------------------------------------------
+    def _run_vectorized(
+        self, agent: PPOAgent, episodes: int
+    ) -> dict[str, float]:
+        """Vectorized counterpart of :meth:`run`.
+
+        Steps ``num_envs`` envs (each reading the clean/adversarial *mix*) in
+        lockstep, batching ``agent.act_batch`` across them, and runs a PPO
+        update every time the collected rollout reaches ``update_every_n_steps``
+        transitions in total (≈ ``update_every_n_steps`` to match the single-env
+        update size, just gathered in parallel). The acceptance gate is the same
+        rolling-window mean of completed-episode rewards, so the daily/synthetic
+        thresholds in :class:`CurriculumConfig` carry over unchanged.
+        """
+        assert self.env_factory is not None  # guaranteed by run()
+        n_envs = self.config.num_envs
+        venv = VectorizedTradingEnv([self.env_factory for _ in range(n_envs)])
+        # Collect ~update_every_n_steps transitions per update, split across envs.
+        t_chunk = max(1, self.config.update_every_n_steps // n_envs)
+
+        rolling_rewards: deque[float] = deque(maxlen=self.config.rolling_window)
+        n_updates = 0
+        completed = 0
+        obs = venv.reset()
+
+        while completed < episodes:
+            s_buf, a_buf, lp_buf, v_buf, r_buf, d_buf = [], [], [], [], [], []
+            for _ in range(t_chunk):
+                actions, log_probs, values, _unc, _vetoed = agent.act_batch(
+                    obs, apply_gate=False
+                )
+                next_obs, rewards, dones, infos = venv.step(actions)
+                s_buf.append(obs)
+                a_buf.append(actions)
+                lp_buf.append(log_probs)
+                v_buf.append(values)
+                r_buf.append(rewards)
+                d_buf.append(dones)
+                obs = next_obs
+                for info in infos:
+                    if "episode_reward" in info:
+                        rolling_rewards.append(info["episode_reward"])
+                        completed += 1
+                if completed >= episodes:
+                    break
+
+            # Bootstrap each env from the value of its current state (gate-free).
+            last_values = agent.value_batch(obs)
+            metrics = agent.update_from_rollout(
+                states=np.asarray(s_buf, dtype=np.float32),
+                actions=np.asarray(a_buf, dtype=np.float32),
+                log_probs=np.asarray(lp_buf, dtype=np.float32),
+                values=np.asarray(v_buf, dtype=np.float32),
+                rewards=np.asarray(r_buf, dtype=np.float32),
+                dones=np.asarray(d_buf, dtype=np.float32),
+                last_values=last_values,
+            )
+            n_updates += 1
+            if "skipped" not in metrics:
+                mlflow.log_metrics(
+                    {
+                        f"dr_{k}": v
+                        for k, v in metrics.items()
+                        if isinstance(v, (int, float))
+                    },
+                    step=n_updates,
+                )
+            if rolling_rewards:
+                mean_r = float(np.mean(rolling_rewards))
+                logger.info(
+                    f"DR[vec x{n_envs}] {completed}/{episodes} episodes: "
+                    f"rolling mean R={mean_r:.2f} (updates={n_updates})"
+                )
+                mlflow.log_metric("dr_rolling_reward", mean_r, step=completed)
+
+        venv.close()
+        reward_list = list(rolling_rewards)
+        return {
+            "mean_reward": float(np.mean(reward_list)) if reward_list else 0.0,
+            "std_reward": float(np.std(reward_list)) if reward_list else 0.0,
+            "n_episodes": float(len(reward_list)),
+            "n_updates": float(n_updates),
+        }
