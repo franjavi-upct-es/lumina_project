@@ -173,70 +173,210 @@ class PPOAgent:
         self,
         state: np.ndarray,
         deterministic: bool = False,
+        apply_gate: bool = True,
     ) -> tuple[np.ndarray, float, float, float, bool]:
         """Decide on an action for the given state, with epistemic safeguards.
 
         Steps
         -----
         1. Convert state to tensor.
-        2. Run N=10 Monte-Carlo Dropout forward passes (policy in train mode).
-        3. Aggregate the N samples → uncertainty scalar.
+        2. Run N Monte-Carlo Dropout *modes* (policy in train mode).
+        3. Aggregate those modes → epistemic uncertainty. Distribution noise is
+           deliberately excluded from this score.
         4. Ask the Uncertainty Gate whether to veto.
-        5. If vetoed, return the defensive action; otherwise the *mean*
-           of the N samples (or a deterministic action if requested).
+        5. Draw one executable action and return its exact log probability.
+
+        Training callers must use ``apply_gate=False``. A gate-substituted
+        defensive action was not sampled from the policy and therefore cannot
+        be inserted into a PPO rollout with the policy action's log probability.
         """
         s = torch.from_numpy(state).float().unsqueeze(0).to(self.device)
 
         # --- MC-Dropout sampling ----------------------------------------
         was_training = self.policy.training
         self.policy.train()  # enables dropout
-        action_samples = np.zeros((self.mc_samples, self.policy.actor.action_dim), dtype=np.float32)
-        log_probs = np.zeros(self.mc_samples, dtype=np.float32)
-        values = np.zeros(self.mc_samples, dtype=np.float32)
+        action_samples = np.zeros(
+            (self.mc_samples, self.policy.actor.action_dim), dtype=np.float32
+        )
         for i in range(self.mc_samples):
-            sampled, value = self.policy.sample(s, deterministic=False)
+            sampled, _value = self.policy.sample(s, deterministic=True)
             action_samples[i] = sampled.action.cpu().numpy().squeeze(0)
-            log_probs[i] = sampled.log_prob.item()
-            values[i] = value.item()
         self.policy.train(was_training)
 
-        # --- Aggregate --------------------------------------------------
+        # --- Epistemic aggregate ---------------------------------------
         uncertainty = UncertaintyGate.aggregate_action_samples(action_samples)
-        mean_action = action_samples.mean(axis=0)
-        mean_log_prob = float(log_probs.mean())
-        mean_value = float(values.mean())
+
+        # One executable action and the probability/value from the very same
+        # forward pass. This preserves PPO's old-log-probability invariant.
+        if deterministic:
+            self.policy.eval()
+        sampled, value = self.policy.sample(s, deterministic=deterministic)
+        self.policy.train(was_training)
+        action = sampled.action.cpu().numpy().squeeze(0)
+        log_prob = sampled.log_prob.item()
+        scalar_value = value.item()
 
         # --- Gate decision ---------------------------------------------
-        if self.gate.should_veto(uncertainty):
+        if apply_gate and self.gate.should_veto(uncertainty):
             return (
                 self.gate.defensive_action(self.policy.actor.action_dim),
-                mean_log_prob,
-                mean_value,
+                log_prob,
+                scalar_value,
                 uncertainty,
                 True,
             )
 
-        if deterministic:
-            # Replace the noisy mean with the policy's mode.
-            self.policy.eval()
-            with torch.no_grad():
+        return action, log_prob, scalar_value, uncertainty, False
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _attention_pool(
+        candidates: np.ndarray,
+        values: np.ndarray,
+        query: np.ndarray,
+        temperature: float,
+    ) -> np.ndarray:
+        """Self-attention over the agent's *own* candidate decisions.
+
+        Treats each Monte-Carlo candidate action as a token. The attention
+        score combines (a) the critic's value estimate for that candidate — how
+        promising the agent itself rated it — with (b) the cosine similarity to
+        the running ``query`` (the current consensus decision), so the agent
+        attends more to coherent, higher-value proposals. A softmax turns the
+        scores into weights and the committed action is their weighted sum.
+
+        This is content-based attention over the deliberation trace; it does
+        **not** read market data — only the agent's candidate actions/values,
+        all derived from the single fixed decision-time observation.
+        """
+        # Normalise value scores (guard zero variance).
+        v = values.astype(np.float64)
+        v = (v - v.mean()) / (v.std() + 1e-8)
+        # Cosine similarity of each candidate to the running consensus query.
+        q_norm = np.linalg.norm(query) + 1e-8
+        cand_norm = np.linalg.norm(candidates, axis=1) + 1e-8
+        sim = (candidates @ query) / (cand_norm * q_norm)
+        scores = temperature * (v + sim)
+        scores -= scores.max()  # numerical stability
+        weights = np.exp(scores)
+        weights /= weights.sum()
+        return (weights[:, None] * candidates).sum(axis=0).astype(np.float32)
+
+    @torch.no_grad()
+    def deliberate(
+        self,
+        state: np.ndarray,
+        budget_ms: float,
+        deterministic: bool = False,
+        attention_temperature: float = 1.0,
+        convergence_tol: float = 1e-3,
+    ) -> tuple[np.ndarray, float, float, float, bool]:
+        """Spend up to ``budget_ms`` *actively re-analysing* the decision.
+
+        Inference is well under 100 ms, so when given a 500 ms–1 s budget (the
+        live data-appearance delay) the agent does not idle: it keeps drawing
+        Monte-Carlo Dropout candidate actions — its competing "thoughts" — and,
+        after every round, runs :meth:`_attention_pool` over **all** candidates
+        gathered so far. Each round's pooled action becomes the next round's
+        attention *query*, so the agent iteratively attends over and refines its
+        own reasoning until the committed action stabilises
+        (``convergence_tol``) or the budget runs out — "keep thinking until the
+        move is clearly worth the risk".
+
+        No-lookahead guarantee
+        ----------------------
+        Deliberation is a pure function of the single decision-time observation
+        ``state``: this method receives no environment handle, no price series,
+        and no future bars. Every candidate, value and attention weight is
+        derived from that one observation (already lagged by
+        ``EnvConfig.observation_lag_steps`` on the sim side), so spending more
+        thinking time can never let the agent peek at — or trade on — prices it
+        would not yet have seen. It re-weighs *its own analyses*, not the future.
+
+        The gate is consulted **once** on the pooled uncertainty so its rolling
+        state advances by exactly one decision. Falls back to a single
+        :meth:`act` when ``budget_ms <= 0``. Returns the same 5-tuple as
+        :meth:`act`.
+        """
+        if budget_ms <= 0.0:
+            return self.act(state, deterministic=deterministic)
+
+        s = torch.from_numpy(state).float().unsqueeze(0).to(self.device)
+        action_dim = self.policy.actor.action_dim
+
+        was_training = self.policy.training
+        self.policy.train()  # enables dropout (epistemic sampling)
+
+        samples: list[np.ndarray] = []
+        values: list[float] = []
+        deadline = time.perf_counter() + budget_ms / 1000.0
+        committed = np.zeros(action_dim, dtype=np.float32)  # initial query
+        # Always take at least one round; keep re-analysing until the committed
+        # action stabilises or the thinking budget is spent.
+        while True:
+            for _ in range(self.mc_samples):
+                # Distribution modes isolate dropout/model uncertainty from
+                # aleatoric exploration noise.
                 sampled, value = self.policy.sample(s, deterministic=True)
-            self.policy.train(was_training)
+                samples.append(sampled.action.cpu().numpy().squeeze(0))
+                values.append(value.item())
+            cand = np.asarray(samples, dtype=np.float32)
+            pooled = self._attention_pool(
+                cand,
+                np.asarray(values, dtype=np.float32),
+                committed,
+                attention_temperature,
+            )
+            converged = bool(
+                np.linalg.norm(pooled - committed) < convergence_tol
+            )
+            committed = pooled
+            if converged or time.perf_counter() >= deadline:
+                break
+
+        self.policy.train(was_training)
+
+        action_samples = np.asarray(samples, dtype=np.float32)
+        uncertainty = UncertaintyGate.aggregate_action_samples(action_samples)
+
+        # The pooled action was not itself sampled. Evaluate its exact density
+        # and value under the dropout-free policy used for committed decisions.
+        self.policy.eval()
+        committed_t = torch.from_numpy(committed).unsqueeze(0).to(self.device)
+        log_prob_t, _entropy, value_t = self.policy.evaluate_actions(
+            s, committed_t
+        )
+        self.policy.train(was_training)
+        committed_log_prob = log_prob_t.item()
+        committed_value = value_t.item()
+
+        # Single gate consultation for this decision (pooled evidence).
+        if self.gate.should_veto(uncertainty):
             return (
-                sampled.action.cpu().numpy().squeeze(0),
-                sampled.log_prob.item(),
-                value.item(),
+                self.gate.defensive_action(action_dim),
+                committed_log_prob,
+                committed_value,
                 uncertainty,
-                False,
+                True,
             )
 
-        return mean_action, mean_log_prob, mean_value, uncertainty, False
+        # The committed action is the attention-refined consensus of the
+        # agent's own deliberation (the same object whether or not ``deterministic``
+        # is set — deliberation already collapses the stochasticity).
+        return (
+            committed,
+            committed_log_prob,
+            committed_value,
+            uncertainty,
+            False,
+        )
 
     # ------------------------------------------------------------------
     @torch.no_grad()
     def act_batch(
         self,
         states: np.ndarray,
+        apply_gate: bool = True,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Batched ``act`` for N independent states.
 
@@ -255,15 +395,17 @@ class PPOAgent:
         self.policy.train()  # enables dropout
 
         # Replicate each state M times: (M, N, D) → (M*N, D)
-        s_rep = s.unsqueeze(0).expand(m, n_states, state_dim).reshape(m * n_states, state_dim)
-        sampled, value = self.policy.sample(s_rep, deterministic=False)
+        s_rep = (
+            s.unsqueeze(0)
+            .expand(m, n_states, state_dim)
+            .reshape(m * n_states, state_dim)
+        )
+        sampled_mc, _value_mc = self.policy.sample(s_rep, deterministic=True)
 
         self.policy.train(was_training)
 
-        # (M, N, A) / (M, N) / (M, N)
-        actions_mc = sampled.action.view(m, n_states, action_dim)
-        log_probs_mc = sampled.log_prob.view(m, n_states)
-        values_mc = value.view(m, n_states)
+        # (M, N, A): distribution modes under different dropout masks.
+        actions_mc = sampled_mc.action.view(m, n_states, action_dim)
 
         # Per-state epistemic uncertainty = mean over action dims of std across MC samples
         if m >= 2:
@@ -271,18 +413,35 @@ class PPOAgent:
         else:
             uncertainties_t = torch.zeros(n_states, device=self.device)
 
-        mean_actions = actions_mc.mean(dim=0).cpu().numpy()
-        mean_log_probs = log_probs_mc.mean(dim=0).cpu().numpy()
-        mean_values = values_mc.mean(dim=0).cpu().numpy()
+        sampled, value = self.policy.sample(s, deterministic=False)
+        actions = sampled.action.cpu().numpy()
+        log_probs = sampled.log_prob.cpu().numpy()
+        values = value.cpu().numpy()
         uncertainties = uncertainties_t.cpu().numpy()
 
         vetoed = np.zeros(n_states, dtype=bool)
-        for i in range(n_states):
+        for i in range(n_states) if apply_gate else ():
             if self.gate.should_veto(float(uncertainties[i])):
-                mean_actions[i] = self.gate.defensive_action(action_dim)
+                actions[i] = self.gate.defensive_action(action_dim)
                 vetoed[i] = True
 
-        return mean_actions, mean_log_probs, mean_values, uncertainties, vetoed
+        return actions, log_probs, values, uncertainties, vetoed
+
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def value_batch(self, states: np.ndarray) -> np.ndarray:
+        """Critic value V(s) for ``N`` states, with no dropout and no gate.
+
+        Used to bootstrap the GAE of a truncated vectorized rollout without
+        perturbing the Uncertainty Gate's rolling state (which :meth:`act_batch`
+        would advance).
+        """
+        s = torch.from_numpy(states).float().to(self.device)
+        was_training = self.policy.training
+        self.policy.eval()
+        _sampled, value = self.policy.sample(s, deterministic=True)
+        self.policy.train(was_training)
+        return value.cpu().numpy().reshape(-1)
 
     # ------------------------------------------------------------------
     def record(
@@ -296,7 +455,9 @@ class PPOAgent:
         uncertainty: float,
     ) -> None:
         """Append one transition to the rollout buffer."""
-        self.buffer.add(state, action, log_prob, value, reward, done, uncertainty)
+        self.buffer.add(
+            state, action, log_prob, value, reward, done, uncertainty
+        )
 
     # ------------------------------------------------------------------
     def compute_gae(self, last_value: float) -> tuple[np.ndarray, np.ndarray]:

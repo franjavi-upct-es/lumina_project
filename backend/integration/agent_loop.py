@@ -57,7 +57,9 @@ def _session_progress(now: datetime) -> float:
         return 0.0
     if now >= session_end:
         return 1.0
-    return (now - session_start).total_seconds() / (session_end - session_start).total_seconds()
+    return (now - session_start).total_seconds() / (
+        session_end - session_start
+    ).total_seconds()
 
 
 @dataclass(slots=True)
@@ -128,12 +130,27 @@ class LiveAgentLoop:
         self._update_broker_price(ticker, latest_price)
 
         portfolio = await self._portfolio_state(ticker, latest_price)
-        full_state = np.concatenate([market_state, portfolio.state]).astype(np.float32)
+        full_state = np.concatenate([market_state, portfolio.state]).astype(
+            np.float32
+        )
+        deliberation_ms = self.settings.AGENT_DELIBERATION_MS
         async with self._agent_lock:
-            action, _log_prob, _value, uncertainty, vetoed = self.agent.act(
-                full_state,
-                deterministic=True,
-            )
+            if deliberation_ms > 0.0:
+                # Give the agent its data-appearance 'thinking time' to pool
+                # extra MC-Dropout evidence before committing (see
+                # PPOAgent.deliberate / Settings.AGENT_DELIBERATION_MS).
+                action, _log_prob, _value, uncertainty, vetoed = (
+                    self.agent.deliberate(
+                        full_state,
+                        budget_ms=deliberation_ms,
+                        deterministic=True,
+                    )
+                )
+            else:
+                action, _log_prob, _value, uncertainty, vetoed = self.agent.act(
+                    full_state,
+                    deterministic=True,
+                )
         t_agent = time.perf_counter()
         AGENT_LOOP_LATENCY.labels(stage="agent").observe(t_agent - t_state)
 
@@ -152,7 +169,9 @@ class LiveAgentLoop:
         ts = datetime.now(UTC).isoformat()
         payload = {
             "ticker": ticker,
-            "action": action.tolist() if hasattr(action, "tolist") else list(action),
+            "action": action.tolist()
+            if hasattr(action, "tolist")
+            else list(action),
             "uncertainty": float(uncertainty),
             "vetoed": bool(vetoed) or not result.decision.approved,
             "gate_active": bool(vetoed) or not result.decision.approved,
@@ -166,8 +185,13 @@ class LiveAgentLoop:
             "latency_ms": total_s * 1000,
         }
         await self.redis.client.set("agent:last_action", json.dumps(payload))
-        await cast(Awaitable[Any], self.redis.client.lpush("agent:history", json.dumps(payload)))
-        await cast(Awaitable[Any], self.redis.client.ltrim("agent:history", 0, 999))
+        await cast(
+            Awaitable[Any],
+            self.redis.client.lpush("agent:history", json.dumps(payload)),
+        )
+        await cast(
+            Awaitable[Any], self.redis.client.ltrim("agent:history", 0, 999)
+        )
         await self.redis.client.publish(
             "channel:agent.action",
             json.dumps({"type": "action", "ts": ts, "payload": payload}),
@@ -179,7 +203,9 @@ class LiveAgentLoop:
             return None
         state = np.frombuffer(cast(bytes, raw), dtype=np.float32).copy()
         if state.shape != (NEXUS_OUTPUT_DIM,):
-            logger.error("Bad market state shape for {}: {}", ticker, state.shape)
+            logger.error(
+                "Bad market state shape for {}: {}", ticker, state.shape
+            )
             return None
         return state
 
@@ -199,13 +225,21 @@ class LiveAgentLoop:
         if callable(update):
             update(ticker, price)
 
-    async def _portfolio_state(self, ticker: str, latest_price: float) -> PortfolioSnapshot:
+    async def _portfolio_state(
+        self, ticker: str, latest_price: float
+    ) -> PortfolioSnapshot:
         acct = await self.broker.get_account()
         self._peak_equity = max(self._peak_equity, acct.equity)
-        drawdown = 1.0 - acct.equity / self._peak_equity if self._peak_equity > 0 else 0.0
+        drawdown = (
+            1.0 - acct.equity / self._peak_equity
+            if self._peak_equity > 0
+            else 0.0
+        )
         position = acct.positions.get(ticker)
         qty = position.qty if position else 0.0
-        current_position = qty * latest_price / acct.equity if acct.equity > 0 else 0.0
+        current_position = (
+            qty * latest_price / acct.equity if acct.equity > 0 else 0.0
+        )
         state = np.asarray(
             [
                 np.clip(current_position, -1.0, 1.0),
