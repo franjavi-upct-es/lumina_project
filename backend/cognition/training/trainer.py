@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, datetime
+from datetime import datetime as _datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,21 +45,42 @@ from loguru import logger
 
 from backend.cognition.agent.policy_network import PolicyNetwork
 from backend.cognition.agent.ppo_agent import PPOAgent, PPOConfig
-from backend.cognition.agent.uncertainty_gate import UncertaintyGate, UncertaintyGateConfig
-from backend.cognition.training.behavioral_cloning import BehavioralCloningTrainer
-from backend.cognition.training.curriculum import CurriculumConfig, SpartanCurriculum
+from backend.cognition.agent.uncertainty_gate import (
+    UncertaintyGate,
+    UncertaintyGateConfig,
+)
+from backend.cognition.training.behavioral_cloning import (
+    BehavioralCloningTrainer,
+)
+from backend.cognition.training.curriculum import (
+    CurriculumConfig,
+    SpartanCurriculum,
+)
 from backend.cognition.training.domain_randomization import (
     DomainRandomizationRunner,
     DRConfig,
 )
-from backend.cognition.training.sharpe_optimizer import SharpeOptimizer, SharpeOptimizerConfig
+from backend.cognition.training.sharpe_optimizer import (
+    SharpeOptimizer,
+    SharpeOptimizerConfig,
+)
 from backend.config.constants import ACTION_DIM, NEXUS_OUTPUT_DIM
 from backend.simulation.environments.base_env import EnvConfig, LuminaTradingEnv
 from backend.simulation.generators.adversarial import AdversarialGenerator
-from backend.simulation.generators.scenario_loader import HistoricalEpisodeGenerator
-from backend.simulation.generators.synthetic_data import SyntheticEpisodeGenerator
+from backend.simulation.generators.mixed import MixedGenerator
+from backend.simulation.generators.prefetch import PrefetchGenerator
+from backend.simulation.generators.scenario_loader import (
+    HistoricalEpisodeGenerator,
+)
+from backend.simulation.generators.synthetic_data import (
+    SyntheticEpisodeGenerator,
+)
 
 _MODELS_DIR: Path = Path("models/agent")
+
+# Real-mode episodes are daily bars (the ``ohlcv_1m`` table holds daily data).
+# 240 ≈ one trading year, matching the encoder's training window.
+_DAILY_EPISODE_BARS: int = 240
 
 
 def _git_commit_hash() -> str:
@@ -77,8 +99,21 @@ def _git_commit_hash() -> str:
         return "unknown"
 
 
+def _encoder_device(encoders: dict | None) -> str | None:
+    """Device string of the frozen encoders (for the run manifest)."""
+    if not encoders:
+        return None
+    model = next(iter(encoders.values()))
+    try:
+        return str(next(model.parameters()).device)
+    except StopIteration:
+        return None
+
+
 def _build_expert_trajectories(
-    market_states: np.ndarray | None = None, n_samples: int = 4096, rng_seed: int = 0
+    market_states: np.ndarray | None = None,
+    n_samples: int = 4096,
+    rng_seed: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Generate (state, action) pairs from a simple oracle policy.
 
@@ -105,7 +140,12 @@ def _build_expert_trajectories(
         states = np.concatenate([market_states, portfolio_pad], axis=1)
     else:
         # Synthetic states: i.i.d. Gaussians plus the 4 bookkeeping channels.
-        states = rng.standard_normal((n_samples, NEXUS_OUTPUT_DIM + 4)).astype(np.float32) * 0.1
+        states = (
+            rng.standard_normal((n_samples, NEXUS_OUTPUT_DIM + 4)).astype(
+                np.float32
+            )
+            * 0.1
+        )
 
     # The oracle "signal" is encoded in the first state dim.
     # In real states, this corresponds to the price signal slot 0 of the TFT.
