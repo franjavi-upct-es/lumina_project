@@ -113,7 +113,17 @@ class TimescaleStore:
         if not rows:
             return 0
         records = [
-            (r.time, r.ticker, r.open, r.high, r.low, r.close, r.volume, r.vwap, r.trade_count)
+            (
+                r.time,
+                r.ticker,
+                r.open,
+                r.high,
+                r.low,
+                r.close,
+                r.volume,
+                r.vwap,
+                r.trade_count,
+            )
             for r in rows
         ]
         query = """
@@ -162,8 +172,19 @@ class TimescaleStore:
         """Return aggregated OHLCV rows without importing Polars."""
         bucket = _BUCKET_MAP[freq]
         async with self._conn() as conn:
-            rows = await conn.fetch(_OHLCV_WINDOW_QUERY, bucket, ticker, start, end)
+            rows = await conn.fetch(
+                _OHLCV_WINDOW_QUERY, bucket, ticker, start, end
+            )
         return [dict(r) for r in rows]
+
+    async def list_tickers(self, limit: int = 50) -> list[str]:
+        """Return tickers present in ``ohlcv_1m``, most-populated first."""
+        async with self._conn() as conn:
+            rows = await conn.fetch(
+                "SELECT ticker FROM ohlcv_1m GROUP BY ticker ORDER BY count(*) DESC LIMIT $1",
+                limit,
+            )
+        return [r["ticker"] for r in rows]
 
     async def insert_news_event(self, event: NewsEvent) -> UUID | None:
         query = """
@@ -201,7 +222,9 @@ class TimescaleStore:
             rows = await conn.fetch(query, ticker, since, limit)
         return [NewsEvent(**dict(r)) for r in rows]
 
-    async def insert_supply_chain_edges(self, edges: list[SupplyChainEdge]) -> int:
+    async def insert_supply_chain_edges(
+        self, edges: list[SupplyChainEdge]
+    ) -> int:
         if not edges:
             return 0
         records = [

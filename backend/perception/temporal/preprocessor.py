@@ -103,6 +103,11 @@ def _rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
     """
     if close.size < 2:
         return np.zeros_like(close)
+    if close.size <= period:
+        # Not enough bars for the Wilder warm-up (which seeds at index
+        # ``period``); the whole series is the undefined warm-up region, so
+        # return the neutral RSI of 50 rather than indexing out of bounds.
+        return np.full(close.shape, 50.0, dtype=np.float32)
     delta = np.diff(close, prepend=close[0])
     gains = np.where(delta > 0, delta, 0.0)
     losses = np.where(delta < 0, -delta, 0.0)
@@ -157,7 +162,9 @@ def _macd_line(close: np.ndarray, fast: int = 12, slow: int = 26) -> np.ndarray:
     return (_ema(close, fast) - _ema(close, slow)).astype(np.float32)
 
 
-def _bollinger_pct_b(close: np.ndarray, period: int = 20, n_std: float = 2.0) -> np.ndarray:
+def _bollinger_pct_b(
+    close: np.ndarray, period: int = 20, n_std: float = 2.0
+) -> np.ndarray:
     """Bollinger %B = (close − lower) / (upper − lower).
 
     Bands are computed on the rolling mean ± n_std × rolling stdev.
@@ -217,7 +224,11 @@ def preprocess_ohlcv_window(df: pl.DataFrame, ticker: str) -> torch.Tensor:
     if df.height == 0:
         raise ValueError("preprocess_ohlcv_window: empty DataFrame")
 
-    arr = df.select(["open", "high", "low", "close", "volume"]).to_numpy().astype(np.float64)
+    arr = (
+        df.select(["open", "high", "low", "close", "volume"])
+        .to_numpy()
+        .astype(np.float64)
+    )
     close = arr[:, 3]
 
     # --- Technical indicators on the raw close series ---------------------
