@@ -145,7 +145,11 @@ class LuminaTradingEnv(gym.Env):
     def _build_obs(self) -> np.ndarray:
         ep = self._episode
         assert ep is not None
-        market_state = ep["market_states"][self._t].astype(np.float32)
+        # Data-appearance delay: perceive the market_state from
+        # ``observation_lag_steps`` bars ago (clamped at the episode start).
+        # Bookkeeping/PnL stay at ``self._t`` — only perception is stale.
+        perceived_t = max(self._t - self.config.observation_lag_steps, 0)
+        market_state = ep["market_states"][perceived_t].astype(np.float32)
         n_steps = len(ep["prices"])
         portfolio = np.array(
             [
@@ -164,8 +168,12 @@ class LuminaTradingEnv(gym.Env):
         """Translate the raw 4-D action vector into env-level controls."""
         direction = float(np.clip(action[0], -1.0, 1.0))
         urgency = float(np.clip(action[1], -1.0, 1.0))
-        size_factor = (float(np.clip(action[2], -1.0, 1.0)) + 1.0) * 0.5  # [0, 1]
-        stop_atr = 2.25 + 1.75 * float(np.clip(action[3], -1.0, 1.0))  # [0.5, 4]
+        size_factor = (
+            float(np.clip(action[2], -1.0, 1.0)) + 1.0
+        ) * 0.5  # [0, 1]
+        stop_atr = 2.25 + 1.75 * float(
+            np.clip(action[3], -1.0, 1.0)
+        )  # [0.5, 4]
         return direction, urgency, size_factor, stop_atr
 
     # ------------------------------------------------------------------
@@ -265,16 +273,51 @@ class LuminaTradingEnv(gym.Env):
                 self._stop_price = None
 
         # --- Reward -----------------------------------------------------
-        risk_pen = self.config.risk_penalty_coef * abs(self._position) * recent_vol
-        reward = self.config.reward_scaling * (pnl / self.config.initial_capital) - risk_pen
+        risk_pen = (
+            self.config.risk_penalty_coef * abs(self._position) * recent_vol
+        )
+        # Benchmark-relative mode rewards *excess* return over buy-and-hold, so
+        # matching the market (position=1) scores ~0 and only genuine timing
+        # skill scores positive — the gate then certifies alpha, not bull-market
+        # drift. Otherwise reward raw PnL (the original behaviour).
+        #
+        # Normalisation denominator: initial capital for raw PnL (equity-scaled,
+        # as before), but *current* equity for benchmark mode — that makes the
+        # reward an equity-independent excess RETURN, so a 56-year compounding
+        # life doesn't inflate the late-life steps into giant advantages that
+        # explode the policy-gradient/KL and drown the early decades.
+        if self.config.benchmark_relative_reward:
+            denom = max(equity_before, 1e-9)
+            reward_pnl = pnl - benchmark_pnl
+        else:
+            denom = self.config.initial_capital
+            reward_pnl = pnl
+        # Anti-churn penalty as a multiple of the realistic trade cost, in the
+        # same units as the reward (so the coef is length-robust). ``cost``
+        # already reflects this step's slippage+commission.
+        turnover_pen = (
+            self.config.turnover_penalty_coef
+            * self.config.reward_scaling
+            * cost
+            / denom
+        )
+        reward = (
+            self.config.reward_scaling * (reward_pnl / denom)
+            - risk_pen
+            - turnover_pen
+        )
 
-        # Apply Arbitrator penalty if vetoed
-        if not decision.approved:
+        # Apply Arbitrator penalty if vetoed (veto mode only; projection
+        # enforces caps without a penalty).
+        if vetoed:
             reward -= self.config.veto_penalty
 
         # --- Termination conditions ------------------------------------
         drawdown = 1.0 - self._equity / self._peak_equity
-        terminated = drawdown > self.config.max_drawdown_pct
+        terminated = (
+            self.config.terminate_on_max_drawdown
+            and drawdown > self.config.max_drawdown_pct
+        )
         truncated = next_t >= len(ep["prices"]) - 1
 
         self._t = next_t
@@ -287,7 +330,7 @@ class LuminaTradingEnv(gym.Env):
             "n_trades": self._n_trades,
             "stop_price": self._stop_price,
             "uncertainty": uncertainty,
-            "vetoed": not decision.approved,
+            "vetoed": vetoed,
         }
         for key in ("open", "high", "low", "close", "volume"):
             if key in ep:
