@@ -15,13 +15,11 @@ correlation graph, then runs a two-stage "learn from mistakes" demo:
 from __future__ import annotations
 
 import copy
-import csv
-import json
 import math
 import shutil
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -37,30 +35,57 @@ from torch.utils.data import DataLoader, TensorDataset
 from torch_geometric.data import Data
 
 from backend.cognition.agent.policy_network import PolicyNetwork
-from backend.cognition.training.behavioral_cloning import BehavioralCloningTrainer
+from backend.cognition.training.behavioral_cloning import (
+    BehavioralCloningTrainer,
+)
 from backend.config.constants import (
     ACTION_DIM,
-    DIM_SEMANTIC,
     NEXUS_OUTPUT_DIM,
     NUM_SECTORS,
     TARGET_TICKERS,
 )
 from backend.config.settings import get_settings
 from backend.data_engine.storage.timescale import TimescaleStore
-from backend.fusion.nexus import DeepFusionNexus
 from backend.perception.semantic.distilled_llm import DistilledFinancialEncoder
-from backend.perception.structural.gat_model import GraphEncoder
 from backend.perception.temporal.preprocessor import get_sector_one_hot
-from backend.perception.temporal.tft_model import TemporalFusionTransformer
 from backend.simulation.arena.runner import ArenaRunner, make_random_seeds
-from backend.simulation.arena.schemas import ArenaRunMetadata, CounterfactualPair
+from backend.simulation.arena.schemas import (
+    ArenaRunMetadata,
+    CounterfactualPair,
+)
 from backend.simulation.environments.base_env import EnvConfig, LuminaTradingEnv
-from backend.simulation.feedback.counterfactual_pairs import build_pairs, write_pairs_jsonl
-from backend.simulation.feedback.replay_buffer_writer import BCDatasetWriter
+from backend.simulation.feedback.counterfactual_pairs import (
+    build_pairs,
+    pairs_to_bc_arrays,
+    write_pairs_jsonl,
+)
+
+from .models import (
+    REGIME_NAMES,
+    TFT_FEATURE_NAMES,
+    ArticlePolicyAgent,
+    ArticleSample,
+    ArticleSimulationConfig,
+    DailyBar,
+    DailyMarketData,
+    DailyNexusDemoModel,
+    GraphBundle,
+    ScenarioSpec,
+)
+from .reporting import (
+    _feedback_diagnosis,
+    _rows_to_nested_metrics,
+    _status_evidence,
+    _write_article_summary,
+    _write_csv,
+    _write_figures,
+    _write_json,
+    _write_metric_rows,
+    _write_scenario_run_figures,
+    _write_top_counterfactuals,
+)
 
 DATE_FORMAT = "%Y-%m-%d"
-REGIME_NAMES = ("crash", "bear", "flat", "bull")
-TFT_FEATURE_NAMES = ("open", "high", "low", "close", "volume")
 DEFAULT_SCENARIO_WINDOWS: dict[str, tuple[str, str, str]] = {
     "train_trend_sanity": ("train", "1990-11-01", "1991-10-30"),
     "val_chop_calibration": ("val", "2018-09-05", "2019-09-05"),
@@ -68,192 +93,6 @@ DEFAULT_SCENARIO_WINDOWS: dict[str, tuple[str, str, str]] = {
     "test_trend_followthrough": ("test", "2023-11-07", "2024-11-06"),
 }
 BAD_ACTION_REPEAT_THRESHOLD = 0.25
-
-
-@dataclass(slots=True)
-class ArticleSimulationConfig:
-    """Runtime knobs for the article simulation pipeline."""
-
-    output_root: Path = Path("artifacts/article_sims")
-    checkpoint_root: Path = Path("models")
-    train_end: datetime = datetime(2015, 12, 31, tzinfo=UTC)
-    val_start: datetime = datetime(2016, 1, 1, tzinfo=UTC)
-    val_end: datetime = datetime(2019, 12, 31, tzinfo=UTC)
-    test_start: datetime = datetime(2020, 1, 1, tzinfo=UTC)
-    window_days: int = 240
-    horizon_days: int = 20
-    stride_days: int = 5
-    scenario_window_days: int = 252
-    scenario_step_days: int = 21
-    batch_size: int = 128
-    nexus_epochs: int = 10
-    hard_epochs: int = 5
-    policy_bc_epochs: int = 8
-    feedback_policy_epochs: int = 6
-    hard_early_stop_patience: int = 8
-    hard_min_delta: float = 1e-6
-    n_trajectories: int = 8
-    arena_playback_multiplier: float = 1.0
-    max_train_samples: int = 0
-    max_eval_samples: int = 0
-    max_policy_samples: int = 8192
-    extra_test_scenarios: int = 0
-    seed: int = 7
-    device: str = "auto"
-    write_checkpoints: bool = True
-    scenario_names: tuple[str, ...] = (
-        "train_trend_sanity",
-        "val_chop_calibration",
-        "test_drawdown_stress",
-        "test_trend_followthrough",
-    )
-
-    def resolved_device(self) -> str:
-        if self.device != "auto":
-            if self.device == "cuda" and not torch.cuda.is_available():
-                logger.warning("CUDA requested but unavailable; using CPU for article run")
-                return "cpu"
-            return self.device
-        return "cuda" if torch.cuda.is_available() else "cpu"
-
-
-@dataclass(slots=True)
-class DailyBar:
-    time: datetime
-    ticker: str
-    open: float
-    high: float
-    low: float
-    close: float
-    volume: float
-
-
-@dataclass(slots=True)
-class DailyMarketData:
-    bars_by_ticker: dict[str, list[DailyBar]]
-
-    @property
-    def tickers(self) -> list[str]:
-        return sorted(self.bars_by_ticker)
-
-
-@dataclass(slots=True)
-class ArticleSample:
-    ticker: str
-    ticker_idx: int
-    split: str
-    window_start: datetime
-    window_end: datetime
-    target_date: datetime
-    x: np.ndarray
-    target_return: float
-    naive_return: float
-    regime: int
-
-
-@dataclass(slots=True)
-class ScenarioSpec:
-    name: str
-    split: str
-    start: datetime
-    end: datetime
-    total_return: float
-    volatility: float
-    sharpe: float
-    max_drawdown: float
-    chop: float
-
-    def to_json(self) -> dict[str, Any]:
-        out = asdict(self)
-        out["start"] = self.start.date().isoformat()
-        out["end"] = self.end.date().isoformat()
-        return out
-
-
-@dataclass(slots=True)
-class GraphBundle:
-    data: Data
-    tickers: list[str]
-    ticker_to_idx: dict[str, int]
-
-
-class DailyNexusDemoModel(nn.Module):
-    """Daily OHLCV -> TFT/GAT/Nexus -> return + regime demo heads."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.tft = TemporalFusionTransformer(
-            num_features=len(TFT_FEATURE_NAMES),
-            feature_names=list(TFT_FEATURE_NAMES),
-        )
-        self.graph = GraphEncoder()
-        self.nexus = DeepFusionNexus()
-        self.return_head = nn.Linear(NEXUS_OUTPUT_DIM, 1)
-        self.regime_head = nn.Linear(NEXUS_OUTPUT_DIM, len(REGIME_NAMES))
-
-    def encode_state(
-        self,
-        x: torch.Tensor,
-        ticker_idx: torch.Tensor,
-        graph_data: Data,
-    ) -> torch.Tensor:
-        price_emb, _ = self.tft(x)
-        graph_nodes = self.graph(graph_data.x, graph_data.edge_index, graph_data.edge_attr)
-        graph_emb = graph_nodes[ticker_idx]
-        semantic_emb = torch.zeros(
-            (x.size(0), DIM_SEMANTIC),
-            dtype=x.dtype,
-            device=x.device,
-        )
-        return self.nexus(price_emb, semantic_emb, graph_emb)["market_state"]
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        ticker_idx: torch.Tensor,
-        graph_data: Data,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        state = self.encode_state(x, ticker_idx, graph_data)
-        pred_return = self.return_head(state).squeeze(-1)
-        regime_logits = self.regime_head(state)
-        return state, pred_return, regime_logits
-
-
-class ArticlePolicyAgent:
-    """Deterministic Arena adapter for article policy evaluation."""
-
-    def __init__(self, policy: PolicyNetwork, device: str) -> None:
-        self.policy = policy.to(device)
-        self.device = device
-
-    @torch.no_grad()
-    def act(
-        self,
-        state: np.ndarray,
-        deterministic: bool = True,
-    ) -> tuple[np.ndarray, float, float, float, bool]:
-        del deterministic
-        was_training = self.policy.training
-        self.policy.eval()
-        tensor = torch.from_numpy(state).float().unsqueeze(0).to(self.device)
-        params = self.policy.actor(tensor)
-        if self.policy.distribution == "gaussian":
-            mean, _log_std = params
-            action = torch.tanh(mean)
-        else:
-            alpha_raw, beta_raw = params
-            alpha = F.softplus(alpha_raw) + 1.0
-            beta = F.softplus(beta_raw) + 1.0
-            action = 2.0 * (alpha / (alpha + beta)) - 1.0
-        value = self.policy.critic(tensor)
-        self.policy.train(was_training)
-        return (
-            action.cpu().numpy().squeeze(0).astype(np.float32),
-            0.0,
-            float(value.item()),
-            0.0,
-            False,
-        )
 
 
 async def load_market_data_from_timescale(
@@ -270,9 +109,13 @@ async def load_market_data_from_timescale(
     try:
         async with store._conn() as conn:
             await conn.execute("SET max_parallel_workers_per_gather = 0")
-            rows = await conn.fetch("SELECT DISTINCT ticker FROM ohlcv_1m ORDER BY ticker")
+            rows = await conn.fetch(
+                "SELECT DISTINCT ticker FROM ohlcv_1m ORDER BY ticker"
+            )
             available = [str(r["ticker"]) for r in rows]
-            selected = sorted(set(tickers or [*TARGET_TICKERS, "^GSPC"]) & set(available))
+            selected = sorted(
+                set(tickers or [*TARGET_TICKERS, "^GSPC"]) & set(available)
+            )
 
             table_counts: dict[str, int] = {}
             for table in (
@@ -288,10 +131,14 @@ async def load_market_data_from_timescale(
                 "backtest_runs",
             ):
                 try:
-                    table_counts[table] = int(await conn.fetchval(f"SELECT count(*) FROM {table}"))
+                    table_counts[table] = int(
+                        await conn.fetchval(f"SELECT count(*) FROM {table}")
+                    )
                 except Exception as exc:
                     table_counts[table] = -1
-                    logger.warning("Inventory count failed for {}: {}", table, exc)
+                    logger.warning(
+                        "Inventory count failed for {}: {}", table, exc
+                    )
 
             bars_by_ticker: dict[str, list[DailyBar]] = {}
             ticker_coverage: dict[str, dict[str, Any]] = {}
@@ -345,7 +192,9 @@ def build_data_inventory(
     available_tickers: Sequence[str] | None = None,
     ticker_coverage: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    all_times = [bar.time for bars in market_data.bars_by_ticker.values() for bar in bars]
+    all_times = [
+        bar.time for bars in market_data.bars_by_ticker.values() for bar in bars
+    ]
     news_count = int((table_counts or {}).get("news_events", 0))
     supply_chain_count = int((table_counts or {}).get("supply_chain_edges", 0))
     return {
@@ -391,7 +240,11 @@ def build_samples(
     market_data: DailyMarketData,
     config: ArticleSimulationConfig,
 ) -> dict[str, list[ArticleSample]]:
-    samples: dict[str, list[ArticleSample]] = {"train": [], "val": [], "test": []}
+    samples: dict[str, list[ArticleSample]] = {
+        "train": [],
+        "val": [],
+        "test": [],
+    }
     ticker_to_idx = {ticker: i for i, ticker in enumerate(market_data.tickers)}
 
     for ticker in market_data.tickers:
@@ -410,7 +263,9 @@ def build_samples(
                 continue
             close_now = bars[end_idx].close
             close_start = window[0].close
-            target_return = _clip_return((target_bar.close - close_now) / close_now)
+            target_return = _clip_return(
+                (target_bar.close - close_now) / close_now
+            )
             naive_return = _clip_return((close_now - close_start) / close_start)
             samples[split].append(
                 ArticleSample(
@@ -456,10 +311,28 @@ def select_universe_scenarios(
 
     windows = _candidate_scenario_windows(returns_by_date, config)
     picks: list[ScenarioSpec] = []
-    _append_pick(picks, "train_trend_sanity", windows, "train", "sharpe", reverse=True)
-    _append_pick(picks, "val_chop_calibration", windows, "val", "chop", reverse=True)
-    _append_pick(picks, "test_drawdown_stress", windows, "test", "max_drawdown", reverse=False)
-    _append_pick(picks, "test_trend_followthrough", windows, "test", "sharpe", reverse=True)
+    _append_pick(
+        picks, "train_trend_sanity", windows, "train", "sharpe", reverse=True
+    )
+    _append_pick(
+        picks, "val_chop_calibration", windows, "val", "chop", reverse=True
+    )
+    _append_pick(
+        picks,
+        "test_drawdown_stress",
+        windows,
+        "test",
+        "max_drawdown",
+        reverse=False,
+    )
+    _append_pick(
+        picks,
+        "test_trend_followthrough",
+        windows,
+        "test",
+        "sharpe",
+        reverse=True,
+    )
     return _with_extra_test_scenarios(picks, returns_by_date, config)
 
 
@@ -469,7 +342,9 @@ def build_static_graph(
     tickers = market_data.tickers
     ticker_to_idx = {ticker: i for i, ticker in enumerate(tickers)}
     returns_by_ticker = {
-        ticker: _returns_by_date([b for b in bars if b.time <= config.train_end])
+        ticker: _returns_by_date(
+            [b for b in bars if b.time <= config.train_end]
+        )
         for ticker, bars in market_data.bars_by_ticker.items()
     }
     spy_returns = returns_by_ticker.get("SPY")
@@ -478,15 +353,23 @@ def build_static_graph(
         rdict = returns_by_ticker.get(ticker, {})
         arr = np.asarray(list(rdict.values()), dtype=np.float64)
         x[i, :NUM_SECTORS] = get_sector_one_hot(ticker)
-        x[i, NUM_SECTORS] = min(1.0, math.log10(max(_latest_close(market_data, ticker), 1.0)) / 4)
-        x[i, NUM_SECTORS + 1] = float(arr.std(ddof=0) * math.sqrt(252.0)) if arr.size else 0.0
+        x[i, NUM_SECTORS] = min(
+            1.0, math.log10(max(_latest_close(market_data, ticker), 1.0)) / 4
+        )
+        x[i, NUM_SECTORS + 1] = (
+            float(arr.std(ddof=0) * math.sqrt(252.0)) if arr.size else 0.0
+        )
         if spy_returns:
             dates = sorted(set(rdict) & set(spy_returns))
             if len(dates) > 30:
                 a = np.asarray([rdict[d] for d in dates], dtype=np.float64)
-                b = np.asarray([spy_returns[d] for d in dates], dtype=np.float64)
+                b = np.asarray(
+                    [spy_returns[d] for d in dates], dtype=np.float64
+                )
                 var_b = float(np.var(b))
-                x[i, NUM_SECTORS + 2] = float(np.cov(a, b, ddof=0)[0, 1] / var_b) if var_b else 0.0
+                x[i, NUM_SECTORS + 2] = (
+                    float(np.cov(a, b, ddof=0)[0, 1] / var_b) if var_b else 0.0
+                )
 
     edge_pairs: list[tuple[int, int]] = []
     edge_attrs: list[list[float]] = []
@@ -494,7 +377,9 @@ def build_static_graph(
         for j, tgt in enumerate(tickers):
             if i == j:
                 continue
-            corr = _overlap_corr(returns_by_ticker.get(src, {}), returns_by_ticker.get(tgt, {}))
+            corr = _overlap_corr(
+                returns_by_ticker.get(src, {}), returns_by_ticker.get(tgt, {})
+            )
             if abs(corr) >= 0.40:
                 edge_pairs.append((i, j))
                 edge_attrs.append([corr, abs(corr), 0.0, max(corr, 0.0)])
@@ -514,7 +399,12 @@ def build_static_graph(
         if edge_attrs
         else torch.zeros((0, 4), dtype=torch.float32)
     )
-    data = Data(x=torch.from_numpy(x), edge_index=edge_index, edge_attr=edge_attr, ticker=tickers)
+    data = Data(
+        x=torch.from_numpy(x),
+        edge_index=edge_index,
+        edge_attr=edge_attr,
+        ticker=tickers,
+    )
     return GraphBundle(data=data, tickers=tickers, ticker_to_idx=ticker_to_idx)
 
 
@@ -522,13 +412,20 @@ def train_daily_nexus(
     samples_by_split: dict[str, list[ArticleSample]],
     graph: GraphBundle,
     config: ArticleSimulationConfig,
-) -> tuple[DailyNexusDemoModel, list[dict[str, float | str]], list[dict[str, float | str]]]:
+) -> tuple[
+    DailyNexusDemoModel,
+    list[dict[str, float | str]],
+    list[dict[str, float | str]],
+]:
     rng = np.random.default_rng(config.seed)
     device = config.resolved_device()
     model = DailyNexusDemoModel().to(device)
     graph_data = graph.data.to(device)
     train_samples = _limit_samples(
-        samples_by_split["train"], config.max_train_samples, rng, chronological=False
+        samples_by_split["train"],
+        config.max_train_samples,
+        rng,
+        chronological=False,
     )
     history: list[dict[str, float | str]] = []
     metric_rows: list[dict[str, float | str]] = []
@@ -549,7 +446,9 @@ def train_daily_nexus(
     for split in ("train", "val", "test"):
         eval_samples = _eval_samples(samples_by_split[split], config, rng)
         metric_rows.append(
-            _evaluate_nexus(model, graph_data, eval_samples, config, split, "initial")
+            _evaluate_nexus(
+                model, graph_data, eval_samples, config, split, "initial"
+            )
         )
 
     errors = _sample_errors(model, graph_data, train_samples, config)
@@ -568,7 +467,9 @@ def train_daily_nexus(
     for split in ("train", "val", "test"):
         eval_samples = _eval_samples(samples_by_split[split], config, rng)
         metric_rows.append(
-            _evaluate_nexus(model, graph_data, eval_samples, config, split, "hard_example")
+            _evaluate_nexus(
+                model, graph_data, eval_samples, config, split, "hard_example"
+            )
         )
     metric_rows.append(
         {
@@ -588,8 +489,12 @@ def build_policy_bc_dataset(
     config: ArticleSimulationConfig,
 ) -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.default_rng(config.seed + 11)
-    selected = _limit_samples(list(samples), config.max_policy_samples, rng, chronological=True)
-    states = encode_samples(model, graph, selected, config, include_portfolio=True)
+    selected = _limit_samples(
+        list(samples), config.max_policy_samples, rng, chronological=True
+    )
+    states = encode_samples(
+        model, graph, selected, config, include_portfolio=True
+    )
     actions = np.zeros((len(selected), ACTION_DIM), dtype=np.float32)
     for i, sample in enumerate(selected):
         actions[i] = _oracle_action_from_return(sample.target_return)
@@ -608,16 +513,29 @@ def encode_samples(
     model.eval()
     graph_data = graph.data.to(device)
     states: list[np.ndarray] = []
-    loader = _sample_loader(samples, config.batch_size, shuffle=False, weights=None)
+    loader = _sample_loader(
+        samples, config.batch_size, shuffle=False, weights=None
+    )
     with torch.no_grad():
         for x, ticker_idx, _target, _regime, _naive, _weights in loader:
             x = x.to(device)
             ticker_idx = ticker_idx.to(device)
-            state = model.encode_state(x, ticker_idx, graph_data).cpu().numpy().astype(np.float32)
+            state = (
+                model.encode_state(x, ticker_idx, graph_data)
+                .cpu()
+                .numpy()
+                .astype(np.float32)
+            )
             states.append(state)
-    out = np.vstack(states) if states else np.zeros((0, NEXUS_OUTPUT_DIM), dtype=np.float32)
+    out = (
+        np.vstack(states)
+        if states
+        else np.zeros((0, NEXUS_OUTPUT_DIM), dtype=np.float32)
+    )
     if include_portfolio:
-        out = np.concatenate([out, np.zeros((out.shape[0], 4), dtype=np.float32)], axis=1)
+        out = np.concatenate(
+            [out, np.zeros((out.shape[0], 4), dtype=np.float32)], axis=1
+        )
     return out
 
 
@@ -626,7 +544,9 @@ async def run_article_pipeline(
     market_data: DailyMarketData | None = None,
     inventory: dict[str, Any] | None = None,
 ) -> Path:
-    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + f"_{uuid4().hex[:8]}"
+    run_id = (
+        datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + f"_{uuid4().hex[:8]}"
+    )
     run_dir = config.output_root / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     _set_local_mlflow(run_dir)
@@ -636,7 +556,11 @@ async def run_article_pipeline(
     elif inventory is None:
         inventory = build_data_inventory(
             market_data,
-            table_counts={"ohlcv_1m": sum(len(v) for v in market_data.bars_by_ticker.values())},
+            table_counts={
+                "ohlcv_1m": sum(
+                    len(v) for v in market_data.bars_by_ticker.values()
+                )
+            },
         )
 
     scenarios = select_universe_scenarios(market_data, config)
@@ -655,13 +579,21 @@ async def run_article_pipeline(
     _write_json(run_dir / "data_inventory.json", inventory)
     _write_json(run_dir / "split_manifest.json", split_manifest)
 
-    model, nexus_history, nexus_metrics = train_daily_nexus(samples, graph, config)
+    model, nexus_history, nexus_metrics = train_daily_nexus(
+        samples, graph, config
+    )
     _write_csv(run_dir / "nexus_learning_curve.csv", nexus_history)
     _write_metric_rows(run_dir / "nexus_metrics.csv", nexus_metrics)
-    _write_json(run_dir / "nexus_metrics.json", _rows_to_nested_metrics(nexus_metrics))
+    _write_json(
+        run_dir / "nexus_metrics.json", _rows_to_nested_metrics(nexus_metrics)
+    )
 
-    policy_states, policy_actions = build_policy_bc_dataset(model, graph, samples["train"], config)
-    policy = PolicyNetwork(state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM)
+    policy_states, policy_actions = build_policy_bc_dataset(
+        model, graph, samples["train"], config
+    )
+    policy = PolicyNetwork(
+        state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM
+    )
     bc_metrics = BehavioralCloningTrainer(
         policy_states,
         policy_actions,
@@ -692,24 +624,29 @@ async def run_article_pipeline(
 
     pairs_path = feedback_dir / "counterfactual_pairs.jsonl"
     write_pairs_jsonl(feedback_pairs, pairs_path)
-    bc_writer = BCDatasetWriter(feedback_dir)
-    added_feedback_samples = bc_writer.append_pairs(feedback_pairs, run_dir / "arena_artifacts")
-    feedback_dataset_path = bc_writer.finalize()
+    fb_states, fb_actions, fb_weights = pairs_to_bc_arrays(
+        feedback_pairs, run_dir / "arena_artifacts"
+    )
+    added_feedback_samples = int(fb_states.shape[0])
 
     if added_feedback_samples:
-        feedback_data = np.load(feedback_dataset_path)
         BehavioralCloningTrainer(
-            feedback_data["states"],
-            feedback_data["actions"],
-            expert_weights=feedback_data.get("weights"),
+            fb_states,
+            fb_actions,
+            expert_weights=fb_weights,
             device=config.resolved_device(),
             val_fraction=0.20,
         ).fit(policy, epochs=config.feedback_policy_epochs)
 
-    bad_actions = [np.asarray(p.bad_action_vector, dtype=np.float32) for p in feedback_pairs]
+    bad_actions = [
+        np.asarray(p.bad_action_vector, dtype=np.float32)
+        for p in feedback_pairs
+    ]
     arena_rows: list[dict[str, Any]] = [*feedback_metrics]
     for scenario in scenarios:
-        baseline_policy = PolicyNetwork(state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM)
+        baseline_policy = PolicyNetwork(
+            state_dim=NEXUS_OUTPUT_DIM + 4, action_dim=ACTION_DIM
+        )
         baseline_policy.load_state_dict(baseline_policy_state)
         metrics, _pairs = await _run_arena_for_scenario(
             model,
@@ -759,12 +696,16 @@ async def run_article_pipeline(
         arena_rows=arena_rows,
         feedback_pairs=feedback_pairs,
     )
-    _write_top_counterfactuals(run_dir / "top_counterfactual_examples.md", feedback_pairs)
+    _write_top_counterfactuals(
+        run_dir / "top_counterfactual_examples.md", feedback_pairs
+    )
     _write_figures(run_dir, nexus_history, nexus_metrics, arena_rows)
 
     if config.write_checkpoints:
         backup_dir = backup_existing_checkpoints(config.checkpoint_root)
-        write_demo_checkpoints(model, policy, config, backup_dir=backup_dir, run_dir=run_dir)
+        write_demo_checkpoints(
+            model, policy, config, backup_dir=backup_dir, run_dir=run_dir
+        )
 
     _write_json(
         run_dir / "run_manifest.json",
@@ -812,21 +753,27 @@ def write_demo_checkpoints(
     torch.save(
         {
             "model": model.tft.state_dict(),
-            "metadata": _checkpoint_metadata(run_dir, "daily_article_tft", backup_dir),
+            "metadata": _checkpoint_metadata(
+                run_dir, "daily_article_tft", backup_dir
+            ),
         },
         targets["temporal"],
     )
     torch.save(
         {
             "model": DistilledFinancialEncoder().state_dict(),
-            "metadata": _checkpoint_metadata(run_dir, "no_news_zero_semantic", backup_dir),
+            "metadata": _checkpoint_metadata(
+                run_dir, "no_news_zero_semantic", backup_dir
+            ),
         },
         targets["semantic"],
     )
     torch.save(
         {
             "model": model.graph.state_dict(),
-            "metadata": _checkpoint_metadata(run_dir, "daily_correlation_graph", backup_dir),
+            "metadata": _checkpoint_metadata(
+                run_dir, "daily_correlation_graph", backup_dir
+            ),
         },
         targets["structural"],
     )
@@ -835,7 +782,9 @@ def write_demo_checkpoints(
             "model": model.nexus.state_dict(),
             "return_head": model.return_head.state_dict(),
             "regime_head": model.regime_head.state_dict(),
-            "metadata": _checkpoint_metadata(run_dir, "daily_article_nexus", backup_dir),
+            "metadata": _checkpoint_metadata(
+                run_dir, "daily_article_nexus", backup_dir
+            ),
         },
         targets["fusion_best"],
     )
@@ -858,48 +807,6 @@ def determine_status(
     return "inconclusive"
 
 
-def _status_evidence(
-    nexus_metrics: Sequence[dict[str, float | str]],
-    arena_rows: Sequence[dict[str, Any]],
-) -> dict[str, Any]:
-    initial_val = _metric_value(nexus_metrics, "initial", "val", "loss")
-    hard_val = _metric_value(nexus_metrics, "hard_example", "val", "loss")
-    test_dir = _metric_value(nexus_metrics, "hard_example", "test", "directional_accuracy")
-    test_naive = _metric_value(
-        nexus_metrics,
-        "hard_example",
-        "test",
-        "naive_directional_accuracy",
-    )
-    improved_scenarios = 0
-    compared_scenarios = 0
-    by_key = {(r["phase"], r["scenario"]): r for r in arena_rows}
-    for (_phase, scenario), post in by_key.items():
-        if post["phase"] != "post_feedback":
-            continue
-        baseline = by_key.get(("baseline_eval", scenario))
-        if baseline is None or post["split"] not in {"val", "test"}:
-            continue
-        compared_scenarios += 1
-        if float(post["mean_sharpe"]) > float(baseline["mean_sharpe"]):
-            improved_scenarios += 1
-    nexus_val_improved = _finite_lt(hard_val, initial_val)
-    test_beats_naive = _finite_gt(test_dir, test_naive)
-    arena_majority_improved = bool(
-        compared_scenarios and improved_scenarios >= math.ceil(compared_scenarios / 2)
-    )
-    flags = [nexus_val_improved, test_beats_naive, arena_majority_improved]
-    return {
-        "nexus_val_improved": nexus_val_improved,
-        "test_beats_naive": test_beats_naive,
-        "arena_majority_improved": arena_majority_improved,
-        "arena_improved_scenarios": improved_scenarios,
-        "arena_compared_scenarios": compared_scenarios,
-        "evidence_count": sum(1 for flag in flags if flag),
-        "evidence_total": len(flags),
-    }
-
-
 def synthetic_market_data(
     *,
     n_tickers: int = 6,
@@ -908,7 +815,9 @@ def synthetic_market_data(
     start: datetime = datetime(2000, 1, 3, tzinfo=UTC),
 ) -> DailyMarketData:
     rng = np.random.default_rng(seed)
-    tickers = ["SPY", "QQQ", *[f"T{i}" for i in range(max(0, n_tickers - 2))]][:n_tickers]
+    tickers = ["SPY", "QQQ", *[f"T{i}" for i in range(max(0, n_tickers - 2))]][
+        :n_tickers
+    ]
     bars_by_ticker: dict[str, list[DailyBar]] = {}
     for j, ticker in enumerate(tickers):
         price = 100.0 + 5.0 * j
@@ -955,8 +864,12 @@ async def _run_arena_for_scenario(
     settings = get_settings()
     artifact_root = run_dir / "arena_artifacts"
     settings.arena.artifact_dir = artifact_root
-    episode = build_universe_episode(model, graph, scenario, market_data, config)
-    seeds = make_random_seeds(config.n_trajectories, rng=np.random.default_rng(config.seed))
+    episode = build_universe_episode(
+        model, graph, scenario, market_data, config
+    )
+    seeds = make_random_seeds(
+        config.n_trajectories, rng=np.random.default_rng(config.seed)
+    )
     metadata = ArenaRunMetadata(
         ticker="UNIVERSE",
         start_date=scenario.start,
@@ -987,7 +900,9 @@ async def _run_arena_for_scenario(
     )
     await runner.run()
     divergences = runner.divergence_analyzer.all_divergences()
-    pairs = build_pairs(metadata.run_id, divergences, runner._records_by_trajectory)
+    pairs = build_pairs(
+        metadata.run_id, divergences, runner._records_by_trajectory
+    )
     if not pairs:
         pairs = _fallback_pairs_from_records(metadata.run_id, runner, episode)
     _write_scenario_run_figures(run_dir, phase, scenario, runner)
@@ -1004,18 +919,26 @@ def build_universe_episode(
     config: ArticleSimulationConfig,
 ) -> dict[str, np.ndarray | bool | str]:
     returns_by_date = _universe_returns_by_date(market_data)
-    scenario_dates = [d for d in sorted(returns_by_date) if scenario.start <= d <= scenario.end]
+    scenario_dates = [
+        d
+        for d in sorted(returns_by_date)
+        if scenario.start <= d <= scenario.end
+    ]
     if len(scenario_dates) < 4:
         raise RuntimeError(f"Scenario {scenario.name} has too few usable dates")
 
-    returns = np.asarray([returns_by_date[d] for d in scenario_dates], dtype=np.float32)
+    returns = np.asarray(
+        [returns_by_date[d] for d in scenario_dates], dtype=np.float32
+    )
     prices = np.empty(len(returns), dtype=np.float32)
     prices[0] = 100.0
     for i in range(1, len(prices)):
         prices[i] = prices[i - 1] * (1.0 + returns[i])
     states = _scenario_states(model, graph, market_data, scenario_dates, config)
     vol = np.abs(returns).astype(np.float32)
-    uncertainty = np.clip(0.15 + vol / (np.quantile(vol, 0.9) + 1e-6) * 0.2, 0.05, 0.75)
+    uncertainty = np.clip(
+        0.15 + vol / (np.quantile(vol, 0.9) + 1e-6) * 0.2, 0.05, 0.75
+    )
     volume = np.full(len(prices), 1_000_000.0, dtype=np.float32)
     high = prices * (1.0 + vol)
     low = prices * (1.0 - vol)
@@ -1163,7 +1086,9 @@ def _train_one_epoch(
     model.train()
     total_loss = 0.0
     total_n = 0
-    loader = _sample_loader(samples, config.batch_size, shuffle=True, weights=sample_weights)
+    loader = _sample_loader(
+        samples, config.batch_size, shuffle=True, weights=sample_weights
+    )
     for x, ticker_idx, target, regime, _naive, weights in loader:
         x = x.to(device)
         ticker_idx = ticker_idx.to(device)
@@ -1183,7 +1108,10 @@ def _train_one_epoch(
 
 
 def _cpu_state_dict(module: nn.Module) -> dict[str, torch.Tensor]:
-    return {key: value.detach().cpu().clone() for key, value in module.state_dict().items()}
+    return {
+        key: value.detach().cpu().clone()
+        for key, value in module.state_dict().items()
+    }
 
 
 def _loss_improved(candidate: float, best: float, min_delta: float) -> bool:
@@ -1192,14 +1120,6 @@ def _loss_improved(candidate: float, best: float, min_delta: float) -> bool:
     if not math.isfinite(best):
         return True
     return candidate < best - min_delta
-
-
-def _finite_lt(left: float, right: float) -> bool:
-    return math.isfinite(left) and math.isfinite(right) and left < right
-
-
-def _finite_gt(left: float, right: float) -> bool:
-    return math.isfinite(left) and math.isfinite(right) and left > right
 
 
 @torch.no_grad()
@@ -1257,8 +1177,12 @@ def _evaluate_nexus(
         "rmse": float(np.sqrt(np.mean(err**2))),
         "mae": float(np.mean(np.abs(err))),
         "directional_accuracy": _directional_accuracy(pred_arr, target_arr),
-        "naive_directional_accuracy": _directional_accuracy(naive_arr, target_arr),
-        "regime_macro_f1": _macro_f1(regime_arr, regime_pred_arr, len(REGIME_NAMES)),
+        "naive_directional_accuracy": _directional_accuracy(
+            naive_arr, target_arr
+        ),
+        "regime_macro_f1": _macro_f1(
+            regime_arr, regime_pred_arr, len(REGIME_NAMES)
+        ),
         "n_samples": float(target_arr.size),
     }
 
@@ -1302,7 +1226,9 @@ def _sample_loader(
         return DataLoader(empty, batch_size=batch_size)
     xs = torch.from_numpy(np.stack([s.x for s in samples]).astype(np.float32))
     ticker_idx = torch.tensor([s.ticker_idx for s in samples], dtype=torch.long)
-    target = torch.tensor([s.target_return for s in samples], dtype=torch.float32)
+    target = torch.tensor(
+        [s.target_return for s in samples], dtype=torch.float32
+    )
     regime = torch.tensor([s.regime for s in samples], dtype=torch.long)
     naive = torch.tensor([s.naive_return for s in samples], dtype=torch.float32)
     weight_t = torch.ones(len(samples), dtype=torch.float32)
@@ -1359,7 +1285,9 @@ def _eval_samples(
     config: ArticleSimulationConfig,
     rng: np.random.Generator,
 ) -> list[ArticleSample]:
-    return _limit_samples(samples, config.max_eval_samples, rng, chronological=True)
+    return _limit_samples(
+        samples, config.max_eval_samples, rng, chronological=True
+    )
 
 
 def _hard_example_weights(errors: np.ndarray) -> np.ndarray:
@@ -1401,7 +1329,9 @@ def _ensure_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _coverage_from_bars(market_data: DailyMarketData) -> dict[str, dict[str, Any]]:
+def _coverage_from_bars(
+    market_data: DailyMarketData,
+) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for ticker, bars in market_data.bars_by_ticker.items():
         if not bars:
@@ -1427,7 +1357,9 @@ def _fixed_article_scenarios(
         split, start_s, end_s = window
         start = _scenario_boundary(start_s, end=False)
         end = _scenario_boundary(end_s, end=True)
-        scenario = _scenario_from_returns(name, split, start, end, returns_by_date)
+        scenario = _scenario_from_returns(
+            name, split, start, end, returns_by_date
+        )
         if scenario is None:
             return []
         if _scenario_split(scenario.start, scenario.end, config) != split:
@@ -1457,7 +1389,9 @@ def _scenario_from_returns(
     equity = np.cumprod(1.0 + returns)
     total_return = float(equity[-1] - 1.0)
     volatility = float(returns.std(ddof=0) * math.sqrt(252.0))
-    sharpe = float((returns.mean() / (returns.std(ddof=0) + 1e-12)) * math.sqrt(252.0))
+    sharpe = float(
+        (returns.mean() / (returns.std(ddof=0) + 1e-12)) * math.sqrt(252.0)
+    )
     max_drawdown = _max_drawdown(equity)
     chop = float(volatility / (abs(total_return) + 0.02))
     return ScenarioSpec(
@@ -1494,16 +1428,22 @@ def _candidate_scenario_windows(
     dates = sorted(returns_by_date)
     windows: list[ScenarioSpec] = []
     n = config.scenario_window_days
-    for start_i in range(0, max(0, len(dates) - n + 1), config.scenario_step_days):
+    for start_i in range(
+        0, max(0, len(dates) - n + 1), config.scenario_step_days
+    ):
         win_dates = dates[start_i : start_i + n]
-        returns = np.asarray([returns_by_date[d] for d in win_dates], dtype=np.float64)
+        returns = np.asarray(
+            [returns_by_date[d] for d in win_dates], dtype=np.float64
+        )
         split = _scenario_split(win_dates[0], win_dates[-1], config)
         if split is None:
             continue
         equity = np.cumprod(1.0 + returns)
         total_return = float(equity[-1] - 1.0)
         volatility = float(returns.std(ddof=0) * math.sqrt(252.0))
-        sharpe = float((returns.mean() / (returns.std(ddof=0) + 1e-12)) * math.sqrt(252.0))
+        sharpe = float(
+            (returns.mean() / (returns.std(ddof=0) + 1e-12)) * math.sqrt(252.0)
+        )
         max_drawdown = _max_drawdown(equity)
         chop = float(volatility / (abs(total_return) + 0.02))
         windows.append(
@@ -1532,13 +1472,19 @@ def _with_extra_test_scenarios(
         return picks
 
     candidates = sorted(
-        [w for w in _candidate_scenario_windows(returns_by_date, config) if w.split == "test"],
+        [
+            w
+            for w in _candidate_scenario_windows(returns_by_date, config)
+            if w.split == "test"
+        ],
         key=lambda w: (abs(w.max_drawdown), w.chop, abs(w.sharpe), w.start),
         reverse=True,
     )
     added = 0
     for candidate in candidates:
-        if any(candidate.start <= p.end and candidate.end >= p.start for p in picks):
+        if any(
+            candidate.start <= p.end and candidate.end >= p.start for p in picks
+        ):
             continue
         added += 1
         picks.append(
@@ -1575,7 +1521,9 @@ def _append_pick(
     )
     for candidate in candidates:
         if not any(
-            p.split == candidate.split and candidate.start <= p.end and candidate.end >= p.start
+            p.split == candidate.split
+            and candidate.start <= p.end
+            and candidate.end >= p.start
             for p in picks
         ):
             picks.append(
@@ -1609,7 +1557,9 @@ def _append_pick(
         )
 
 
-def _universe_returns_by_date(market_data: DailyMarketData) -> dict[datetime, float]:
+def _universe_returns_by_date(
+    market_data: DailyMarketData,
+) -> dict[datetime, float]:
     grouped: dict[datetime, list[float]] = defaultdict(list)
     min_coverage = max(3, len(market_data.tickers) // 2)
     for bars in market_data.bars_by_ticker.values():
@@ -1685,8 +1635,12 @@ def _scenario_states(
             continue
         states = []
         for start in range(0, len(batch_x), config.batch_size):
-            x = torch.from_numpy(np.stack(batch_x[start : start + config.batch_size])).float()
-            idx = torch.tensor(batch_idx[start : start + config.batch_size], dtype=torch.long)
+            x = torch.from_numpy(
+                np.stack(batch_x[start : start + config.batch_size])
+            ).float()
+            idx = torch.tensor(
+                batch_idx[start : start + config.batch_size], dtype=torch.long
+            )
             state = model.encode_state(x.to(device), idx.to(device), graph_data)
             states.append(state.cpu().numpy().astype(np.float32))
         out.append(np.vstack(states).mean(axis=0))
@@ -1702,13 +1656,18 @@ def _perturb_episode(episode: dict[str, Any], seed: int) -> dict[str, Any]:
         else:
             out[key] = value
     if len(out["prices"]) > 2:
-        returns = np.diff(np.log(out["prices"]), prepend=np.log(out["prices"][0]))
+        returns = np.diff(
+            np.log(out["prices"]), prepend=np.log(out["prices"][0])
+        )
         returns = returns + rng.normal(0.0, 0.0025, size=returns.shape)
-        out["prices"] = (float(out["prices"][0]) * np.exp(np.cumsum(returns))).astype(np.float32)
+        out["prices"] = (
+            float(out["prices"][0]) * np.exp(np.cumsum(returns))
+        ).astype(np.float32)
         for key in ("open", "high", "low", "close"):
             out[key] = out["prices"].copy()
     out["market_states"] = (
-        out["market_states"] + rng.normal(0.0, 0.01, size=out["market_states"].shape)
+        out["market_states"]
+        + rng.normal(0.0, 0.01, size=out["market_states"].shape)
     ).astype(np.float32)
     return out
 
@@ -1720,9 +1679,15 @@ def _arena_metrics(
     pairs: Sequence[CounterfactualPair],
     bad_actions: Sequence[np.ndarray],
 ) -> dict[str, Any]:
-    total_rewards = np.asarray([sum(r) for r in runner._returns_history], dtype=np.float64)
-    sharpes = np.asarray([_sharpe_from_returns(r) for r in runner._returns_history])
-    final_equities = np.asarray([getattr(env, "_equity", 0.0) for env in runner._envs])
+    total_rewards = np.asarray(
+        [sum(r) for r in runner._returns_history], dtype=np.float64
+    )
+    sharpes = np.asarray(
+        [_sharpe_from_returns(r) for r in runner._returns_history]
+    )
+    final_equities = np.asarray(
+        [getattr(env, "_equity", 0.0) for env in runner._envs]
+    )
     actions = [
         np.asarray(record.action_vector, dtype=np.float32)
         for records in runner._records_by_trajectory.values()
@@ -1735,18 +1700,27 @@ def _arena_metrics(
         "split": scenario.split,
         "start": scenario.start.date().isoformat(),
         "end": scenario.end.date().isoformat(),
-        "mean_total_return": float(total_rewards.mean()) if total_rewards.size else 0.0,
-        "mean_final_equity": float(final_equities.mean()) if final_equities.size else 0.0,
+        "mean_total_return": float(total_rewards.mean())
+        if total_rewards.size
+        else 0.0,
+        "mean_final_equity": float(final_equities.mean())
+        if final_equities.size
+        else 0.0,
         "mean_sharpe": float(sharpes.mean()) if sharpes.size else 0.0,
         "max_drawdown": float(
             min(
-                (_max_drawdown(np.cumprod(1.0 + np.asarray(r))) for r in runner._returns_history),
+                (
+                    _max_drawdown(np.cumprod(1.0 + np.asarray(r)))
+                    for r in runner._returns_history
+                ),
                 default=0.0,
             )
         ),
         "divergence_count": len(runner.divergence_analyzer.all_divergences()),
         "counterfactual_pair_count": len(pairs),
-        "n_records": sum(len(v) for v in runner._records_by_trajectory.values()),
+        "n_records": sum(
+            len(v) for v in runner._records_by_trajectory.values()
+        ),
         **bad_stats,
     }
 
@@ -1780,7 +1754,10 @@ def _bad_action_distance_stats(
     if not actions or not bad_actions:
         return base
     distances = np.asarray(
-        [min(float(np.linalg.norm(action - bad)) for bad in bad_actions) for action in actions],
+        [
+            min(float(np.linalg.norm(action - bad)) for bad in bad_actions)
+            for action in actions
+        ],
         dtype=np.float64,
     )
     repeat_count = float(np.sum(distances <= threshold))
@@ -1801,7 +1778,9 @@ def _bad_action_distance_stats(
 def _bad_action_repeat_rate(
     actions: Sequence[np.ndarray], bad_actions: Sequence[np.ndarray]
 ) -> float:
-    return _bad_action_distance_stats(actions, bad_actions)["bad_action_repeat_rate"]
+    return _bad_action_distance_stats(actions, bad_actions)[
+        "bad_action_repeat_rate"
+    ]
 
 
 def _oracle_action_from_return(value: float) -> np.ndarray:
@@ -1845,13 +1824,17 @@ def _fallback_pairs_from_records(
         current_price = float(prices[record.step_index])
         if future_idx <= record.step_index or current_price <= 0:
             continue
-        future_return = float((prices[future_idx] - current_price) / current_price)
+        future_return = float(
+            (prices[future_idx] - current_price) / current_price
+        )
         good_action = _oracle_action_from_return(future_return)
         bad_action = np.asarray(record.action_vector, dtype=np.float32)
         distance = float(np.linalg.norm(good_action - bad_action))
         if distance < 0.25:
             continue
-        confidence = float(np.clip(abs(future_return) / 0.06 + distance / 4.0, 0.05, 1.0))
+        confidence = float(
+            np.clip(abs(future_return) / 0.06 + distance / 4.0, 0.05, 1.0)
+        )
         outcome = max(0.05, abs(future_return) * 10.0)
         pairs.append(
             CounterfactualPair(
@@ -1875,364 +1858,6 @@ def _fallback_pairs_from_records(
 # ---------------------------------------------------------------------------
 # Output helpers
 # ---------------------------------------------------------------------------
-def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, default=_json_default), encoding="utf-8")
-
-
-def _write_csv(path: Path, rows: Sequence[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    keys = sorted({key for row in rows for key in row})
-    with path.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=keys)
-        writer.writeheader()
-        writer.writerows(rows)
-
-
-def _write_metric_rows(path: Path, rows: Sequence[dict[str, Any]]) -> None:
-    flat: list[dict[str, Any]] = []
-    for row in rows:
-        base = {"phase": row.get("phase"), "split": row.get("split")}
-        for key, value in row.items():
-            if key in {"phase", "split"}:
-                continue
-            flat.append({**base, "metric": key, "value": value})
-    _write_csv(path, flat)
-
-
-def _rows_to_nested_metrics(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    nested: dict[str, Any] = {}
-    for row in rows:
-        phase = str(row.get("phase"))
-        split = str(row.get("split"))
-        target = nested.setdefault(phase, {}).setdefault(split, {})
-        target.update({key: value for key, value in row.items() if key not in {"phase", "split"}})
-    return nested
-
-
-def _feedback_diagnosis(arena_rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Quantify the counterfactual feedback loop on the val+test scenarios.
-
-    Mirrors the ``tab:repeat-rate`` analysis in the technical paper: the
-    bad-action-repeat-rate collapse is *necessary* but not *sufficient* for a
-    usable update. We pair the repeat-rate change with the mean Sharpe change
-    and emit a categorical verdict so the artifact states, on its own, whether
-    feedback (a) corrected the isolated mistake and (b) helped risk-adjusted
-    return.
-    """
-    by_key = {(r["phase"], r["scenario"]): r for r in arena_rows}
-    repeat_base: list[float] = []
-    repeat_post: list[float] = []
-    dsharpe: list[float] = []
-    for (phase, scenario), post in by_key.items():
-        if phase != "post_feedback" or post.get("split") not in {"val", "test"}:
-            continue
-        baseline = by_key.get(("baseline_eval", scenario))
-        if baseline is None:
-            continue
-        repeat_base.append(float(baseline["bad_action_repeat_rate"]))
-        repeat_post.append(float(post["bad_action_repeat_rate"]))
-        dsharpe.append(float(post["mean_sharpe"]) - float(baseline["mean_sharpe"]))
-
-    if not dsharpe:
-        return {"scenarios": 0, "verdict": "no arena comparison"}
-
-    mean_base = sum(repeat_base) / len(repeat_base)
-    mean_post = sum(repeat_post) / len(repeat_post)
-    delta_repeat = mean_post - mean_base
-    avg_dsharpe = sum(dsharpe) / len(dsharpe)
-
-    # "Collapse" = the policy mostly stopped repeating the bad action.
-    collapsed = mean_post <= 0.5 and delta_repeat <= -0.25
-    if collapsed and avg_dsharpe >= 0.0:
-        verdict = "collapse + edge (learned signal)"
-    elif collapsed and avg_dsharpe < -0.5:
-        verdict = "over-correction (Sharpe destroyed)"
-    elif collapsed:
-        verdict = "collapse, no edge"
-    elif avg_dsharpe > 0.02:
-        verdict = "return-only gain (not attributable to feedback)"
-    elif delta_repeat > 0.01:
-        verdict = "mistakes persist"
-    else:
-        verdict = "no update"
-
-    return {
-        "scenarios": len(dsharpe),
-        "repeat_rate_baseline": mean_base,
-        "repeat_rate_post_feedback": mean_post,
-        "repeat_rate_delta": delta_repeat,
-        "avg_valtest_dsharpe": avg_dsharpe,
-        "repeat_collapsed": collapsed,
-        "verdict": verdict,
-    }
-
-
-def _write_article_summary(
-    path: Path,
-    *,
-    status: str,
-    inventory: dict[str, Any],
-    split_manifest: dict[str, Any],
-    nexus_metrics: Sequence[dict[str, Any]],
-    arena_rows: Sequence[dict[str, Any]],
-    feedback_pairs: Sequence[CounterfactualPair],
-) -> None:
-    initial_val = _metric_value(nexus_metrics, "initial", "val", "loss")
-    hard_val = _metric_value(nexus_metrics, "hard_example", "val", "loss")
-    test_dir = _metric_value(nexus_metrics, "hard_example", "test", "directional_accuracy")
-    test_naive = _metric_value(nexus_metrics, "hard_example", "test", "naive_directional_accuracy")
-    evidence = _status_evidence(nexus_metrics, arena_rows)
-    lines = [
-        "# Lumina Article Simulation Summary",
-        "",
-        f"Run status: **{status}**",
-        (
-            "Evidence gates: "
-            f"{evidence['evidence_count']}/{evidence['evidence_total']} "
-            f"(nexus-val={'pass' if evidence['nexus_val_improved'] else 'fail'}, "
-            f"test-naive={'pass' if evidence['test_beats_naive'] else 'fail'}, "
-            f"arena-sharpe={evidence['arena_improved_scenarios']}/"
-            f"{evidence['arena_compared_scenarios']})."
-        ),
-        "",
-        "## Data Reality",
-        "",
-        f"- Used tickers: {inventory.get('n_used_tickers', 0)}",
-        f"- Date range: {inventory.get('start')} to {inventory.get('end')}",
-        f"- Detected cadence: {inventory.get('detected_cadence')}",
-        "- News modality: zero-filled because `news_events` is empty.",
-        "- Graph modality: correlation-derived because supply-chain rows are absent.",
-        "",
-        "## Nexus Learning",
-        "",
-        f"- Validation MSE moved from {initial_val:.6f} to {hard_val:.6f}.",
-        f"- Test directional accuracy is {test_dir:.3f} versus naive {test_naive:.3f}.",
-        "",
-        "## Arena Feedback",
-        "",
-        f"- Counterfactual pairs generated from train/val scenarios: {len(feedback_pairs)}",
-    ]
-    for row in arena_rows:
-        if row["phase"] in {"baseline_eval", "post_feedback"}:
-            lines.append(
-                f"- {row['phase']} / {row['scenario']}: "
-                f"Sharpe={float(row['mean_sharpe']):.3f}, "
-                f"bad-action-repeat={float(row['bad_action_repeat_rate']):.3f}, "
-                f"bad-action-distance-p50="
-                f"{float(row.get('bad_action_distance_p50', 0.0)):.3f}"
-            )
-    diagnosis = _feedback_diagnosis(arena_rows)
-    if diagnosis.get("scenarios"):
-        lines.extend(
-            [
-                "",
-                "## Feedback Diagnosis",
-                "",
-                (
-                    "- Bad-action-repeat rate (val+test mean): "
-                    f"{diagnosis['repeat_rate_baseline']:.3f} (baseline) "
-                    f"→ {diagnosis['repeat_rate_post_feedback']:.3f} (post-feedback), "
-                    f"Δ={diagnosis['repeat_rate_delta']:+.3f}."
-                ),
-                f"- Mean val+test Sharpe change ΔS_VT: {diagnosis['avg_valtest_dsharpe']:+.3f}.",
-                (
-                    "- Repeat-rate collapse (necessary condition): "
-                    f"{'yes' if diagnosis['repeat_collapsed'] else 'no'}."
-                ),
-                f"- Verdict: **{diagnosis['verdict']}**.",
-            ]
-        )
-    lines.extend(
-        [
-            "",
-            "## Split Contract",
-            "",
-            f"- Train windows end by {split_manifest['train_end']}.",
-            f"- Validation windows are inside {split_manifest['val_start']} to "
-            f"{split_manifest['val_end']}.",
-            f"- Test windows start at {split_manifest['test_start']} or later.",
-            "",
-            "These results are article-demo evidence, not a production trading claim.",
-        ]
-    )
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def _write_top_counterfactuals(path: Path, pairs: Sequence[CounterfactualPair]) -> None:
-    lines = ["# Top Counterfactual Examples", ""]
-    for pair in sorted(pairs, key=lambda p: -p.confidence_score)[:10]:
-        lines.append(
-            f"- Step {pair.divergence_step_index}: good={pair.good_action_vector}, "
-            f"bad={pair.bad_action_vector}, confidence={pair.confidence_score:.3f}, "
-            f"Sharpe delta={pair.good_outcome_sharpe - pair.bad_outcome_sharpe:.3f}"
-        )
-    if len(lines) == 2:
-        lines.append("- No counterfactual pairs were produced.")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def _write_scenario_run_figures(
-    run_dir: Path,
-    phase: str,
-    scenario: ScenarioSpec,
-    runner: ArenaRunner,
-) -> None:
-    try:
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        logger.warning("Skipping scenario figures because matplotlib is unavailable: {}", exc)
-        return
-
-    fig_dir = run_dir / "figures"
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = _safe_file_stem(f"{phase}_{scenario.name}")
-
-    plt.figure(figsize=(8, 4))
-    for tid, returns in enumerate(runner._returns_history):
-        arr = np.asarray(returns, dtype=np.float64)
-        if arr.size == 0:
-            continue
-        equity = np.cumprod(1.0 + arr)
-        plt.plot(equity, linewidth=1.2, alpha=0.8, label=f"traj {tid}")
-    plt.title(f"Scenario Equity: {phase} / {scenario.name}")
-    plt.xlabel("Step")
-    plt.ylabel("Equity multiple")
-    if runner._returns_history:
-        plt.legend(loc="best", fontsize=8)
-    plt.tight_layout()
-    plt.savefig(fig_dir / f"equity_{stem}.png")
-    plt.close()
-
-    steps: list[int] = []
-    mean_distances: list[float] = []
-    for step, records_by_traj in sorted(runner._records_by_step.items()):
-        actions = [
-            np.asarray(record.action_vector, dtype=np.float32)
-            for record in records_by_traj.values()
-        ]
-        distances = [
-            float(np.linalg.norm(actions[i] - actions[j]))
-            for i in range(len(actions))
-            for j in range(i + 1, len(actions))
-        ]
-        steps.append(step)
-        mean_distances.append(float(np.mean(distances)) if distances else 0.0)
-
-    plt.figure(figsize=(8, 4))
-    plt.plot(steps, mean_distances, color="#3B82F6", linewidth=1.5)
-    plt.title(f"Action Divergence: {phase} / {scenario.name}")
-    plt.xlabel("Step")
-    plt.ylabel("Mean pairwise L2")
-    plt.tight_layout()
-    plt.savefig(fig_dir / f"action_divergence_{stem}.png")
-    plt.close()
-
-
-def _safe_file_stem(value: str) -> str:
-    return "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in value)
-
-
-def _write_figures(
-    run_dir: Path,
-    history: Sequence[dict[str, Any]],
-    nexus_metrics: Sequence[dict[str, Any]],
-    arena_rows: Sequence[dict[str, Any]],
-) -> None:
-    try:
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        logger.warning("Skipping figures because matplotlib is unavailable: {}", exc)
-        return
-    fig_dir = run_dir / "figures"
-    fig_dir.mkdir(parents=True, exist_ok=True)
-
-    if history:
-        plt.figure(figsize=(8, 4))
-        plt.plot([r["train_loss"] for r in history])
-        plt.title("Nexus Training Loss")
-        plt.xlabel("Epoch")
-        plt.ylabel("Loss")
-        plt.tight_layout()
-        plt.savefig(fig_dir / "learning_curves.png")
-        plt.close()
-
-    hard_rows = [r for r in nexus_metrics if r.get("phase") == "hard_example"]
-    if hard_rows:
-        labels = [str(r["split"]) for r in hard_rows if "directional_accuracy" in r]
-        values = [
-            float(r["directional_accuracy"]) for r in hard_rows if "directional_accuracy" in r
-        ]
-        naive = [
-            float(r["naive_directional_accuracy"])
-            for r in hard_rows
-            if "naive_directional_accuracy" in r
-        ]
-        x = np.arange(len(labels))
-        plt.figure(figsize=(8, 4))
-        plt.bar(x - 0.2, values, width=0.4, label="Nexus")
-        plt.bar(x + 0.2, naive, width=0.4, label="Naive")
-        plt.xticks(x, labels)
-        plt.ylim(0, 1)
-        plt.legend()
-        plt.title("Directional Accuracy")
-        plt.tight_layout()
-        plt.savefig(fig_dir / "directional_accuracy.png")
-        plt.close()
-
-    eval_rows = [r for r in arena_rows if r.get("phase") in {"baseline_eval", "post_feedback"}]
-    if eval_rows:
-        scenarios = sorted({r["scenario"] for r in eval_rows})
-        baseline = [
-            float(
-                next(
-                    (
-                        r["mean_sharpe"]
-                        for r in eval_rows
-                        if r["scenario"] == s and r["phase"] == "baseline_eval"
-                    ),
-                    0.0,
-                )
-            )
-            for s in scenarios
-        ]
-        post = [
-            float(
-                next(
-                    (
-                        r["mean_sharpe"]
-                        for r in eval_rows
-                        if r["scenario"] == s and r["phase"] == "post_feedback"
-                    ),
-                    0.0,
-                )
-            )
-            for s in scenarios
-        ]
-        x = np.arange(len(scenarios))
-        plt.figure(figsize=(10, 4))
-        plt.bar(x - 0.2, baseline, width=0.4, label="Baseline")
-        plt.bar(x + 0.2, post, width=0.4, label="Post feedback")
-        plt.xticks(x, scenarios, rotation=20, ha="right")
-        plt.ylabel("Mean Sharpe")
-        plt.legend()
-        plt.tight_layout()
-        plt.savefig(fig_dir / "arena_sharpe.png")
-        plt.close()
-
-
-def _metric_value(
-    rows: Sequence[dict[str, Any]],
-    phase: str,
-    split: str,
-    metric: str,
-) -> float:
-    for row in rows:
-        if row.get("phase") == phase and row.get("split") == split and metric in row:
-            return float(row[metric])
-    return math.nan
-
-
 def _checkpoint_targets(root: Path) -> dict[str, Path]:
     return {
         "temporal": root / "temporal" / "best.pt",
@@ -2244,7 +1869,9 @@ def _checkpoint_targets(root: Path) -> dict[str, Path]:
     }
 
 
-def _checkpoint_metadata(run_dir: Path, kind: str, backup_dir: Path | None) -> dict[str, Any]:
+def _checkpoint_metadata(
+    run_dir: Path, kind: str, backup_dir: Path | None
+) -> dict[str, Any]:
     return {
         "kind": kind,
         "article_run_dir": str(run_dir),
@@ -2261,16 +1888,6 @@ def _jsonable_config(config: ArticleSimulationConfig) -> dict[str, Any]:
         elif isinstance(value, datetime):
             out[key] = value.isoformat()
     return out
-
-
-def _json_default(value: object) -> Any:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, np.generic):
-        return value.item()
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _set_local_mlflow(run_dir: Path) -> None:
