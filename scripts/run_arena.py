@@ -18,11 +18,13 @@ from backend.cognition.agent.policy_network import PolicyNetwork
 from backend.cognition.agent.ppo_agent import PPOAgent
 from backend.cognition.agent.uncertainty_gate import UncertaintyGate
 from backend.config.constants import ACTION_DIM, NEXUS_OUTPUT_DIM
-from backend.simulation.arena.runner import ArenaRunner, make_random_seeds
+from backend.simulation.arena.runner import (
+    ArenaAgent,
+    ArenaRunner,
+    make_random_seeds,
+)
 from backend.simulation.arena.schemas import ArenaRunMetadata
 from backend.simulation.environments.base_env import LuminaTradingEnv
-from backend.simulation.feedback.counterfactual_pairs import build_pairs
-from backend.simulation.feedback.replay_buffer_writer import BCDatasetWriter
 from backend.simulation.generators.synthetic_data import jump_diffusion_episode
 
 _DOCKER_DEFAULT_MLFLOW_URI = "http://mlflow:5000"
@@ -182,14 +184,6 @@ async def _main_async(args: argparse.Namespace) -> int:
     )
 
     result = await runner.run()
-
-    # Generate feedback artifacts (BC dataset)
-    divergences = runner.divergence_analyzer.all_divergences()
-    pairs = build_pairs(result.run_id, divergences, runner._records_by_trajectory)
-    if pairs:
-        bc_writer = BCDatasetWriter(args.output_dir)
-        bc_writer.append_pairs(pairs, args.output_dir)
-        logger.info("BC dataset updated with {} pairs", len(pairs))
 
     summary_path = args.output_dir / f"{result.run_id}.summary.txt"
     summary_path.write_text(

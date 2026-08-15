@@ -7,10 +7,13 @@ LOCAL_REDIS_URL ?= redis://localhost:6379/0
 LOCAL_TIMESCALE_URL ?= postgresql://lumina:lumina@localhost:5432/lumina
 
 .PHONY: help install dev test test-unit test-integration format lint type openapi \
-        migrate up up-8gb up-blackwell down restart logs ps clean \
+        migrate seed-demo up up-8gb up-blackwell down restart logs ps clean \
         docker-build docker-build-api docker-build-data \
         docker-build-perception docker-build-brain docker-build-brain-blackwell \
-        docker-build-frontend backfill-yfinance backfill-polygon run-arena deploy
+        docker-build-frontend backfill-yfinance backfill-polygon run-arena train \
+        build-bc-dataset train-bc bc-cv deploy \
+        backfill-lifelong train-lifelong run-lifelong train-portfolio run-portfolio \
+        infer-portfolio experiments-portfolio
 
 help:
 	@echo "Lumina V3 — available targets:"
@@ -48,6 +51,15 @@ help:
 	@echo "    backfill-yfinance    daily bars (free)"
 	@echo "    backfill-polygon     1-min bars (paid)"
 	@echo "    run-arena            execute a Spartan Arena simulation run"
+	@echo "    train                full training pipeline (encoders + Spartan curriculum)"
+	@echo "    build-bc-dataset     build a versioned BC dataset from real episodes"
+	@echo "    train-bc             train + evaluate a BC policy (leave-tickers-out)"
+	@echo "    bc-cv                leave-tickers-out CV generalisation gate (CI)"
+	@echo ""
+	@echo "  Lifelong ($$100 in the 1970s, one company, one life):"
+	@echo "    backfill-lifelong    backfill 1970s+ daily bars for LIFELONG_TICKER (IBM)"
+	@echo "    train-lifelong       train the agent on one continuous lifelong episode"
+	@echo "    run-lifelong         replay the trained agent through the $$100 life (story)"
 
 install:
 	$(UV) sync --all-extras
@@ -87,6 +99,11 @@ migrate:
 	REDIS_URL=$(LOCAL_REDIS_URL) \
 	TIMESCALE_URL=$(LOCAL_TIMESCALE_URL) \
 	$(UV_RUN) alembic upgrade head
+
+seed-demo:
+	REDIS_URL=$(LOCAL_REDIS_URL) \
+	TIMESCALE_URL=$(LOCAL_TIMESCALE_URL) \
+	$(UV_RUN) python -m scripts.seed_demo
 
 deploy:
 	bash scripts/deploy.sh

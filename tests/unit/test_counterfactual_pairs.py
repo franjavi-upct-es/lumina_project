@@ -8,9 +8,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
+
 from backend.simulation.arena.schemas import (
     ActionKind,
     AttributionPayload,
+    CounterfactualPair,
     CrossModalWeights,
     DecisionRecord,
     DivergencePoint,
@@ -18,8 +21,46 @@ from backend.simulation.arena.schemas import (
 from backend.simulation.feedback.counterfactual_pairs import (
     _confidence_score,
     build_pairs,
+    pairs_to_bc_arrays,
     write_pairs_jsonl,
 )
+
+
+def _pair(
+    state_rel: str, conf: float, good=(0.5, 0.0, 0.0, 0.0)
+) -> CounterfactualPair:
+    return CounterfactualPair(
+        run_id=uuid4(),
+        divergence_step_index=3,
+        sim_timestamp=datetime.now(UTC),
+        state_artifact_path=state_rel,
+        good_action_vector=list(good),
+        bad_action_vector=[-0.5, 0.0, 0.0, 0.0],
+        good_outcome_sharpe=1.0,
+        bad_outcome_sharpe=-1.0,
+        confidence_score=conf,
+    )
+
+
+def test_pairs_to_bc_arrays_loads_states_and_scales_weights(tmp_path):
+    (tmp_path / "states").mkdir()
+    np.save(tmp_path / "states" / "a.npy", np.ones(260, np.float32))
+    np.save(tmp_path / "states" / "b.npy", np.full(260, 2.0, np.float32))
+    pairs = [_pair("states/a.npy", conf=0.0), _pair("states/b.npy", conf=1.0)]
+
+    states, actions, weights = pairs_to_bc_arrays(pairs, tmp_path)
+    assert states.shape == (2, 260)
+    assert actions.shape == (2, 4)
+    # weight = 1 + 4*confidence → [1.0, 5.0]
+    np.testing.assert_allclose(weights, [1.0, 5.0])
+
+
+def test_pairs_to_bc_arrays_skips_missing_states_and_handles_empty(tmp_path):
+    pairs = [_pair("states/missing.npy", conf=0.5)]
+    states, actions, weights = pairs_to_bc_arrays(pairs, tmp_path)
+    assert (
+        states.shape[0] == 0 and actions.shape[0] == 0 and weights.shape[0] == 0
+    )
 
 
 def _decision(run_id, traj_id: int, step: int) -> DecisionRecord:
@@ -43,7 +84,9 @@ def _decision(run_id, traj_id: int, step: int) -> DecisionRecord:
     )
 
 
-def _divergence(run_id, step: int, sharpe_delta: float, l2: float) -> DivergencePoint:
+def _divergence(
+    run_id, step: int, sharpe_delta: float, l2: float
+) -> DivergencePoint:
     return DivergencePoint(
         run_id=run_id,
         step_index=step,
@@ -75,7 +118,9 @@ def test_build_pairs_one_per_divergence() -> None:
 
 def test_confidence_score_clamped() -> None:
     assert _confidence_score(sharpe_delta=0.0, action_l2_distance=0.0) == 0.0
-    assert _confidence_score(sharpe_delta=100.0, action_l2_distance=100.0) == 1.0
+    assert (
+        _confidence_score(sharpe_delta=100.0, action_l2_distance=100.0) == 1.0
+    )
 
 
 def test_write_pairs_jsonl_format(tmp_path: Path) -> None:

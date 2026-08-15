@@ -33,7 +33,6 @@ from backend.simulation.arena.schemas import (
 )
 from backend.simulation.environments.base_env import LuminaTradingEnv
 from backend.simulation.feedback.counterfactual_pairs import build_pairs
-from backend.simulation.feedback.replay_buffer_writer import BCDatasetWriter
 from backend.simulation.generators.synthetic_data import jump_diffusion_episode
 from backend.simulation.xai.run_summarizer import summarize_run
 from backend.simulation.xai.step_explainer import format_decision
@@ -178,7 +177,6 @@ async def execute_arena(
     await _persist_explanations(timescale, result.run_id, explanations)
     await _cache_summary(redis, summary)
     await _publish_terminal(redis, result, summary)
-    _write_bc_pairs(settings, pairs)
     logger.success(
         "Arena run {} finished with status={} decisions={} divergences={} pairs={}",
         result.run_id,
@@ -448,13 +446,6 @@ async def _publish_terminal(
             }
         ),
     )
-
-
-def _write_bc_pairs(settings: Settings, pairs: list[CounterfactualPair]) -> None:
-    if not pairs:
-        return
-    writer = BCDatasetWriter(settings.arena.artifact_dir)
-    writer.append_pairs(pairs, settings.arena.artifact_dir)
 
 
 def _seed_for(run_id: str, ticker: str) -> int:

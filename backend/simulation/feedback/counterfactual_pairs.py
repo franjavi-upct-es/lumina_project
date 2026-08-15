@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+import numpy as np
 from loguru import logger
 
 from backend.config.constants import (
@@ -41,14 +42,17 @@ def build_pairs(
         if div.sharpe_delta < ARENA_PIVOTAL_SHARPE_DELTA:
             continue
         best_rec = _find_record(
-            decisions_by_trajectory.get(div.best_trajectory_id, []), div.step_index
+            decisions_by_trajectory.get(div.best_trajectory_id, []),
+            div.step_index,
         )
         worst_rec = _find_record(
-            decisions_by_trajectory.get(div.worst_trajectory_id, []), div.step_index
+            decisions_by_trajectory.get(div.worst_trajectory_id, []),
+            div.step_index,
         )
         if best_rec is None or worst_rec is None:
             logger.warning(
-                "Skipping divergence at step {}: decision record missing", div.step_index
+                "Skipping divergence at step {}: decision record missing",
+                div.step_index,
             )
             continue
         confidence = _confidence_score(
@@ -71,7 +75,9 @@ def build_pairs(
     return pairs
 
 
-def write_pairs_jsonl(pairs: list[CounterfactualPair], output_path: Path) -> None:
+def write_pairs_jsonl(
+    pairs: list[CounterfactualPair], output_path: Path
+) -> None:
     """One JSON-serialized pair per line, sorted by confidence_score desc."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     sorted_pairs = sorted(pairs, key=lambda p: -p.confidence_score)
@@ -81,15 +87,69 @@ def write_pairs_jsonl(pairs: list[CounterfactualPair], output_path: Path) -> Non
             fh.write("\n")
 
 
+def pairs_to_bc_arrays(
+    pairs: list[CounterfactualPair], artifact_root: Path
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Build ``(states, actions, weights)`` from counterfactual pairs in memory.
+
+    Each pair's super-state is loaded from ``artifact_root / state_artifact_path``
+    and labelled with its ``good_action_vector``; the sample weight scales with
+    ``confidence_score`` into ``[1.0, 5.0]``. Pairs whose state artifact is
+    missing or unreadable are skipped. Returns empty arrays when nothing usable
+    is found. (Single-run, same-model states share a dimension, so no padding is
+    needed.)
+    """
+    states: list[np.ndarray] = []
+    actions: list[np.ndarray] = []
+    weights: list[float] = []
+    for pair in pairs:
+        state_path = Path(artifact_root) / pair.state_artifact_path
+        if not state_path.exists():
+            logger.warning(
+                "BC: super-state {} missing for pair {}",
+                state_path,
+                pair.pair_id,
+            )
+            continue
+        try:
+            state = np.load(state_path).astype(np.float32).reshape(-1)
+        except (OSError, ValueError) as exc:
+            logger.warning("BC: failed to load state {} ({})", state_path, exc)
+            continue
+        states.append(state)
+        actions.append(
+            np.asarray(pair.good_action_vector, dtype=np.float32).reshape(-1)
+        )
+        weights.append(
+            1.0 + 4.0 * float(pair.confidence_score)
+        )  # confidence in [0,1] → [1,5]
+
+    if not states:
+        return (
+            np.empty((0, 0), dtype=np.float32),
+            np.empty((0, 0), dtype=np.float32),
+            np.empty((0,), dtype=np.float32),
+        )
+    return (
+        np.stack(states),
+        np.stack(actions),
+        np.asarray(weights, dtype=np.float32),
+    )
+
+
 # ----------------------------------------------------------------------
-def _find_record(records: list[DecisionRecord], step_index: int) -> DecisionRecord | None:
+def _find_record(
+    records: list[DecisionRecord], step_index: int
+) -> DecisionRecord | None:
     for rec in records:
         if rec.step_index == step_index:
             return rec
     return None
 
 
-def _confidence_score(*, sharpe_delta: float, action_l2_distance: float) -> float:
+def _confidence_score(
+    *, sharpe_delta: float, action_l2_distance: float
+) -> float:
     """Two-term confidence in [0, 1].
 
     Half mass from the normalised Sharpe delta (above the pivotal threshold
@@ -97,8 +157,12 @@ def _confidence_score(*, sharpe_delta: float, action_l2_distance: float) -> floa
     divergence threshold up to 2.0). Both terms are clamped before
     averaging so a single outlier cannot push the score outside [0, 1].
     """
-    sharpe_norm = _normalize(sharpe_delta, lo=ARENA_PIVOTAL_SHARPE_DELTA, hi=2.0)
-    l2_norm = _normalize(action_l2_distance, lo=ARENA_DIVERGENCE_ACTION_THRESHOLD, hi=2.0)
+    sharpe_norm = _normalize(
+        sharpe_delta, lo=ARENA_PIVOTAL_SHARPE_DELTA, hi=2.0
+    )
+    l2_norm = _normalize(
+        action_l2_distance, lo=ARENA_DIVERGENCE_ACTION_THRESHOLD, hi=2.0
+    )
     return max(0.0, min(1.0, 0.5 * sharpe_norm + 0.5 * l2_norm))
 
 

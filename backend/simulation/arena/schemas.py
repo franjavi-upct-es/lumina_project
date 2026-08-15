@@ -126,8 +126,8 @@ class DivergencePoint(BaseModel):
 class CounterfactualPair(BaseModel):
     """A training-grade triplet derived from a DivergencePoint.
 
-    Written to disk as JSONL and consumed by feedback/replay_buffer_writer.py
-    to build BC datasets for the next training run.
+    Written to disk as JSONL and turned into BC training arrays in memory by
+    ``feedback.counterfactual_pairs.pairs_to_bc_arrays``.
     """
 
     model_config = ConfigDict(frozen=True)
