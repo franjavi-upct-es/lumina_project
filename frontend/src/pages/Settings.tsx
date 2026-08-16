@@ -8,11 +8,12 @@
 // Persistence
 // -----------
 // Settings live in window.localStorage under the key "lumina:settings".
-// They are read on mount and written on every change. The API client
-// doesn't re-read settings on each call, so changes to the API key
-// require a page reload to take effect — surfaced via an inline hint.
+// They are read on mount and written on every change. The API client reads the
+// key from this same store on every request (see api/client.ts getApiKey), so
+// changes to the API key take effect immediately — no reload required.
 
 import { useEffect, useState } from "react";
+import { demoModePreference, setDemoMode } from "../api/demo";
 
 const STORAGE_KEY = "lumina:settings";
 
@@ -69,6 +70,7 @@ export function Settings() {
   const [settings, setSettings] = useState<SettingsState>(loadSettings);
   const [savedHint, setSavedHint] = useState<string | null>(null);
   const [revealKey, setRevealKey] = useState(false);
+  const [demoPref, setDemoPref] = useState<"on" | "off" | "auto">(demoModePreference);
 
   useEffect(() => {
     applyTheme(settings.theme);
@@ -118,7 +120,28 @@ export function Settings() {
             </div>
             <small style={{ color: "var(--text-dim)", fontSize: 11 }}>
               Used as the <code className="lx-mono">x-api-key</code> header for every backend call.
-              Reload the page after changing.
+              Takes effect immediately — no reload needed.
+            </small>
+          </div>
+
+          <div className="lx-field">
+            <label>Demo data</label>
+            <SegmentedControl
+              value={demoPref}
+              onChange={(v) => {
+                const mode = v as "on" | "off" | "auto";
+                setDemoPref(mode);
+                setDemoMode(mode);
+              }}
+              options={[
+                { value: "auto", label: "Auto" },
+                { value: "on", label: "Always" },
+                { value: "off", label: "Never" },
+              ]}
+            />
+            <small style={{ color: "var(--text-dim)", fontSize: 11 }}>
+              <b>Auto</b> fills empty/unreachable panels with a synthetic example account;
+              <b> Always</b> forces the demo everywhere; <b>Never</b> shows only live backend data.
             </small>
           </div>
         </section>

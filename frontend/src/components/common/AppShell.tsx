@@ -1,13 +1,15 @@
 // frontend/src/components/common/AppShell.tsx
 //
 // Top-level application chrome: brand mark, primary tab bar and the
-// always-on status pill strip (socket, market, tick, run, regime).
+// always-on status pill strip (socket, market, wall clock, demo, regime).
 // Each page renders inside <main className="lx-page">.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useAgentStream } from "../../hooks/useAgentStream";
 import { usePerceptionHealth } from "../../hooks/usePerceptionHealth";
+import { useConnectionStore } from "../../store/connectionSlice";
 import { BackendStatusBanner } from "./BackendStatusBanner";
+import { DemoModeBanner } from "./DemoModeBanner";
 
 type View = "dashboard" | "backtest" | "arena" | "settings";
 
@@ -46,6 +48,7 @@ export function AppShell({ active, children, arenaBadge }: AppShellProps) {
   const { connected } = useAgentStream();
   const health = usePerceptionHealth();
   const clock = useTicker(1000);
+  const demoActive = useConnectionStore((s) => s.demoActive);
 
   const socketStatus = connected ? "CONNECTED" : "OFFLINE";
   const marketStatus = health.healthy ? "OPEN" : health.status ?? "—";
@@ -114,6 +117,7 @@ export function AppShell({ active, children, arenaBadge }: AppShellProps) {
       </header>
 
       <BackendStatusBanner />
+      <DemoModeBanner />
 
       <main style={{ flex: 1, padding: "20px", overflow: "auto" }}>{children}</main>
     </div>

@@ -24,15 +24,25 @@ export const EXPECTED_API_VERSION = "3.0.0";
 
 const major = (v: string): string => v.split(".", 1)[0] ?? v;
 
+/** Why the demo data layer is currently supplying values. */
+export type DemoReason = "forced" | "offline" | "empty" | null;
+
 interface ConnectionStore {
   apiReachable: boolean | null;
   streamConnected: boolean;
   authError: boolean;
   versionMismatch: boolean;
   serverVersion: string | null;
+  /** True when any panel is currently showing demo (synthetic) data. */
+  demoActive: boolean;
+  demoReason: DemoReason;
+  /** Last REST round-trip time in ms (from the x-response-time-ms header). */
+  latencyMs: number | null;
   setApiReachable: (v: boolean) => void;
   setStreamConnected: (v: boolean) => void;
   setAuthError: (v: boolean) => void;
+  setDemoActive: (v: boolean, reason?: DemoReason) => void;
+  setLatencyMs: (v: number | null) => void;
   /** Record the backend-advertised version and recompute versionMismatch. */
   reportServerVersion: (v: string | null) => void;
 }
@@ -43,11 +53,21 @@ export const useConnectionStore = create<ConnectionStore>((set) => ({
   authError: false,
   versionMismatch: false,
   serverVersion: null,
+  demoActive: false,
+  demoReason: null,
+  latencyMs: null,
   setApiReachable: (v) =>
     set((s) => (s.apiReachable === v ? s : { apiReachable: v })),
   setStreamConnected: (v) =>
     set((s) => (s.streamConnected === v ? s : { streamConnected: v })),
   setAuthError: (v) => set((s) => (s.authError === v ? s : { authError: v })),
+  setDemoActive: (v, reason = null) =>
+    set((s) =>
+      s.demoActive === v && s.demoReason === (v ? reason : null)
+        ? s
+        : { demoActive: v, demoReason: v ? reason : null },
+    ),
+  setLatencyMs: (v) => set((s) => (s.latencyMs === v ? s : { latencyMs: v })),
   reportServerVersion: (v) =>
     set((s) => {
       if (v === s.serverVersion) return s;
