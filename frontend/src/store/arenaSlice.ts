@@ -6,11 +6,15 @@
 
 import { create } from "zustand";
 
+// Matches the backend ArenaRunRequest bound (playback_multiplier 1..1000).
+// 1000 is surfaced as "MAX"; each value is distinct (no aliasing).
+export type PlaybackMultiplier = 1 | 10 | 100 | 1000;
+
 interface ArenaState {
   activeRunId: string | null;
   setActiveRunId: (id: string | null) => void;
-  playbackMultiplier: 1 | 10 | 100;
-  setPlaybackMultiplier: (m: 1 | 10 | 100) => void;
+  playbackMultiplier: PlaybackMultiplier;
+  setPlaybackMultiplier: (m: PlaybackMultiplier) => void;
   selectedTrajectoryId: number | null;
   setSelectedTrajectoryId: (id: number | null) => void;
 }

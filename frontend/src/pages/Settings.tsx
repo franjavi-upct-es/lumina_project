@@ -26,7 +26,8 @@ interface SettingsState {
   theme: Theme;
   density: Density;
   numberFormat: NumberFormat;
-  // Risk policy (purely client-side display knobs for now).
+  // Risk policy — local reference values shown in the UI. There is no backend
+  // endpoint to enforce these yet, so they are stored locally only.
   maxGrossExposure: string;
   maxSinglePosition: string;
   stopLoss: string;
@@ -197,7 +198,7 @@ export function Settings() {
         <header style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
           <div className="lx-label">Risk Policy</div>
           <span className="lx-mono lx-dim" style={{ fontSize: 11 }}>
-            Limits enforced by the gate · changes take effect on next tick
+            Local reference values · not yet pushed to the backend gate
           </span>
         </header>
 

@@ -12,7 +12,9 @@ import { KillSwitchButton } from "../components/dashboard/KillSwitchButton";
 import { RiskPanel } from "../components/dashboard/RiskPanel";
 import { usePortfolio, usePortfolioHistory } from "../hooks/usePortfolio";
 import { agentApi } from "../api/agent";
+import { useConnectionStore } from "../store/connectionSlice";
 import type { AgentStatus } from "../types/agent.types";
+import type { EquityPoint } from "../types/market.types";
 
 interface KpiTileProps {
   label: string;
@@ -48,8 +50,10 @@ const EQUITY_RANGES: Array<{ id: "1D" | "7D" | "30D" | "90D" | "YTD" | "ALL"; la
 export function Dashboard() {
   const [range, setRange] = useState<typeof EQUITY_RANGES[number]["id"]>("90D");
   const { portfolio } = usePortfolio();
-  const [realAttn, setRealAttn] = useState<number[][] | undefined>();
+  const [attnMatrix, setAttnMatrix] = useState<number[][] | undefined>();
+  const [attnWeights, setAttnWeights] = useState<number[] | undefined>();
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const latencyMs = useConnectionStore((s) => s.latencyMs);
 
   // Fetch real data from backend
   const { history: equity } = usePortfolioHistory(range);
@@ -59,14 +63,10 @@ export function Dashboard() {
       try {
         const status = await agentApi.getStatus();
         setAgentStatus(status);
-        if (status.attention_weights) {
-           const w = status.attention_weights;
-           setRealAttn([
-             [w[0], 0.1, 0.1],
-             [0.1, w[1], 0.1],
-             [0.1, 0.1, w[2]]
-           ]);
-        }
+        // Prefer a genuine 3×3 cross-modal matrix when one is available;
+        // otherwise the heatmap renders the real per-modality weight vector.
+        setAttnMatrix(status.attention_matrix ?? undefined);
+        setAttnWeights(status.attention_weights ?? undefined);
       } catch {}
     };
     tick();
@@ -75,6 +75,7 @@ export function Dashboard() {
   }, []);
 
   const equityStats = summarizeEquity(equity);
+  const sharpe = annualizedSharpe(equity);
   const hasAgentAction = Boolean(agentStatus?.has_action);
 
   return (
@@ -89,10 +90,10 @@ export function Dashboard() {
         <KpiTile label="Equity" value={formatUsd(portfolio?.equity)} />
         <KpiTile label="P&L · Range" value={formatUsdDelta(equityStats.pnl)} sub={formatPct(equityStats.ret)} subTone={(equityStats.pnl ?? 0) >= 0 ? "pos" : "neg"} />
         <KpiTile label="Drawdown" value={formatPct(portfolio?.drawdown_pct)} sub={`peak ${formatUsd(portfolio?.peak_equity)}`} subTone="neg" />
-        <KpiTile label="Sharpe · 30D" value="—" sub="not exposed by API" />
+        <KpiTile label={`Sharpe · ${range}`} value={formatRatio(sharpe)} sub={sharpe === undefined ? "needs ≥2 points" : "annualized"} subTone={(sharpe ?? 0) >= 0 ? "pos" : "neg"} />
         <KpiTile label="Position" value={hasAgentAction ? `${(agentStatus!.current_action * 100).toFixed(1)}%` : "—"} sub={hasAgentAction ? "latest agent action" : "no action yet"} />
         <KpiTile label="Uncertainty" value={hasAgentAction ? agentStatus!.uncertainty.toFixed(3) : "—"} sub={agentStatus?.gate_active ? "gate active" : hasAgentAction ? "gate open" : "no action yet"} subTone={agentStatus?.gate_active ? "neg" : "muted"} />
-        <KpiTile label="Latency" value="—" sub="not exposed by API" />
+        <KpiTile label="API Latency" value={latencyMs != null ? `${latencyMs.toFixed(0)} ms` : "—"} sub={latencyMs != null ? "last round-trip" : "no live call yet"} subTone={latencyMs != null && latencyMs < 250 ? "pos" : "muted"} />
       </section>
 
       <section style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
@@ -155,7 +156,7 @@ export function Dashboard() {
           </div>
         </div>
 
-        <AttentionHeatmap weights={realAttn} />
+        <AttentionHeatmap matrix={attnMatrix} weights={attnWeights} />
       </section>
 
       <section style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
@@ -222,6 +223,32 @@ function stddev(values: number[]): number | undefined {
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
   const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
   return Math.sqrt(variance);
+}
+
+// Annualized Sharpe (risk-free = 0) from an equity series. The periods-per-year
+// factor is inferred from the average spacing of the timestamps, so the same
+// function works for monthly (ALL) and daily/intraday ranges.
+export function annualizedSharpe(history: EquityPoint[]): number | undefined {
+  if (history.length < 3) return undefined;
+  const returns: number[] = [];
+  for (let i = 1; i < history.length; i += 1) {
+    const prior = history[i - 1].equity;
+    if (prior > 0) returns.push(history[i].equity / prior - 1);
+  }
+  if (returns.length < 2) return undefined;
+  const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+  const sd = stddev(returns);
+  if (!sd || sd === 0) return undefined;
+  const firstMs = Date.parse(history[0].time);
+  const lastMs = Date.parse(history[history.length - 1].time);
+  const avgDtMs = (lastMs - firstMs) / (history.length - 1);
+  const periodsPerYear = avgDtMs > 0 ? (365.25 * 24 * 3600 * 1000) / avgDtMs : returns.length;
+  return (mean / sd) * Math.sqrt(periodsPerYear);
+}
+
+function formatRatio(value: number | undefined): string {
+  if (value === undefined || Number.isNaN(value)) return "—";
+  return value.toFixed(2);
 }
 
 function formatUsd(value: number | undefined): string {

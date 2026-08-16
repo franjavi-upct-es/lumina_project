@@ -17,7 +17,7 @@ import { cancelArenaRun, getArenaRun, getDecisions, getRunSummary, startArenaRun
 import { ArenaTrajectoriesPanel } from "../components/panels/ArenaTrajectoriesPanel";
 import { CounterfactualPairsPanel } from "../components/panels/CounterfactualPairsPanel";
 import { DivergenceTimelinePanel } from "../components/panels/DivergenceTimelinePanel";
-import { useArenaStore } from "../store/arenaSlice";
+import { useArenaStore, type PlaybackMultiplier } from "../store/arenaSlice";
 import type { ArenaRunStatus, DecisionRecord, RunSummary } from "../types/arena.types";
 
 const SUMMARY_POLL_INTERVAL_MS = 3_000;
@@ -231,8 +231,8 @@ function TransportBar({
   playing: boolean;
   starting: boolean;
   startError: string | null;
-  playbackMultiplier: 1 | 10 | 100;
-  setPlaybackMultiplier: (m: 1 | 10 | 100) => void;
+  playbackMultiplier: PlaybackMultiplier;
+  setPlaybackMultiplier: (m: PlaybackMultiplier) => void;
   onStart: () => void;
   onPause: () => void;
   onReset: () => void;
@@ -250,23 +250,27 @@ function TransportBar({
       >
         ▶ {starting ? "STARTING…" : "START"}
       </button>
-      <button className="lx-btn ghost" onClick={onPause}>
-        {playing ? "❚❚ PAUSE" : "▶ RESUME"}
+      <button
+        className="lx-btn ghost"
+        onClick={onPause}
+        title="Pauses the local elapsed-time display only; the backend run continues. Use RESET to cancel the run."
+      >
+        {playing ? "❚❚ HOLD VIEW" : "▶ RESUME VIEW"}
       </button>
-      <button className="lx-btn danger" onClick={onReset}>RESET</button>
+      <button className="lx-btn danger" onClick={onReset} title="Cancel the run and clear the view">RESET</button>
 
       <span style={{ marginLeft: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-        <span className="lx-label">Speed</span>
-        {[1, 10, 100, 1000].map((m) => {
-          const label = m === 1000 ? "MAX" : `${m}×`;
-          const value = (m === 1000 ? 100 : m) as 1 | 10 | 100;
-          const active = playbackMultiplier === value && (m !== 1000 || playbackMultiplier === 100);
+        <span className="lx-label" title="Playback speed sent to the worker at run start">Speed</span>
+        {([1, 10, 100, 1000] as PlaybackMultiplier[]).map((value) => {
+          const label = value === 1000 ? "MAX" : `${value}×`;
+          const active = playbackMultiplier === value;
           return (
             <button
-              key={label}
+              key={value}
               className={`lx-btn ${active ? "active" : "ghost"}`}
               style={{ padding: "5px 10px", minWidth: 48, justifyContent: "center" }}
               onClick={() => setPlaybackMultiplier(value)}
+              title={active ? "Current speed" : `Set speed to ${label} for the next run`}
             >
               {label}
             </button>

@@ -13,16 +13,35 @@ export interface RequestOpts {
 // absolute URL. Set VITE_API_BASE / VITE_WS_BASE to target a remote backend.
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
-// Exported so WebSocket hooks can pass it as a `?token=` query param — browsers
-// cannot set custom headers on the WS handshake (audit F2).
-export const API_KEY = import.meta.env.VITE_API_KEY || "";
+// The API key may be overridden at runtime from the Settings page (persisted
+// in localStorage under "lumina:settings"). We read it on every request rather
+// than freezing it at module load, so editing the key in Settings takes effect
+// immediately — no page reload required. Falls back to the build-time
+// VITE_API_KEY when no runtime override is set.
+const ENV_API_KEY = import.meta.env.VITE_API_KEY || "";
+const SETTINGS_STORAGE_KEY = "lumina:settings";
+
+export function getApiKey(): string {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { apiKey?: unknown };
+      if (typeof parsed.apiKey === "string" && parsed.apiKey.trim() !== "") {
+        return parsed.apiKey.trim();
+      }
+    }
+  } catch {
+    /* malformed/unavailable storage — fall through to the env key */
+  }
+  return ENV_API_KEY;
+}
 
 const WEAK_DEFAULT_API_KEY = "change_me_in_production";
-if (import.meta.env.DEV && (API_KEY === "" || API_KEY === WEAK_DEFAULT_API_KEY)) {
+if (import.meta.env.DEV && (ENV_API_KEY === "" || ENV_API_KEY === WEAK_DEFAULT_API_KEY)) {
   console.warn(
-    `[Lumina] VITE_API_KEY is ${API_KEY === "" ? "empty" : "the placeholder value"}. ` +
+    `[Lumina] VITE_API_KEY is ${ENV_API_KEY === "" ? "empty" : "the placeholder value"}. ` +
       "Requests only succeed while the backend runs with ENVIRONMENT=development and " +
-      "no API_KEY set. Before staging/prod, set VITE_API_KEY to match the backend API_KEY.",
+      "no API_KEY set, or set the API key in Settings / VITE_API_KEY to match the backend.",
   );
 }
 
@@ -43,15 +62,23 @@ export function wsBase(): string {
 
 /** Append the API key as a `token` query param for WebSocket URLs. */
 export function withWsToken(url: string): string {
-  if (!API_KEY) return url;
+  const key = getApiKey();
+  if (!key) return url;
   const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}token=${encodeURIComponent(API_KEY)}`;
+  return `${url}${sep}token=${encodeURIComponent(key)}`;
 }
 
 export const apiClient = axios.create({
   baseURL: API_BASE,
-  headers: { "x-api-key": API_KEY, "Content-Type": "application/json" },
+  headers: { "Content-Type": "application/json" },
   timeout: 10_000,
+});
+
+// Stamp the current API key on every outgoing request so a key changed in
+// Settings is picked up without a reload.
+apiClient.interceptors.request.use((config) => {
+  config.headers.set("x-api-key", getApiKey());
+  return config;
 });
 
 // Feed connectivity, auth, and contract-version signals into the shared store
@@ -62,12 +89,21 @@ function noteVersion(headers: unknown): void {
   if (typeof v === "string") useConnectionStore.getState().reportServerVersion(v);
 }
 
+// The backend's ObservabilityMiddleware sets x-response-time-ms (exposed via
+// CORS). Surface it as the dashboard's real latency KPI.
+function noteLatency(headers: unknown): void {
+  const v = (headers as Record<string, unknown> | undefined)?.["x-response-time-ms"];
+  const ms = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
+  if (Number.isFinite(ms)) useConnectionStore.getState().setLatencyMs(ms);
+}
+
 apiClient.interceptors.response.use(
   (response) => {
     const conn = useConnectionStore.getState();
     conn.setApiReachable(true);
     conn.setAuthError(false);
     noteVersion(response.headers);
+    noteLatency(response.headers);
     return response;
   },
   (err: AxiosError) => {

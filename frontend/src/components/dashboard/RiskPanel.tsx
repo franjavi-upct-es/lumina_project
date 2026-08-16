@@ -29,21 +29,62 @@ function ExposureBar({ pct, side }: { pct: number; side: "long" | "short" }) {
   );
 }
 
-interface SyntheticRow {
+interface RowMeta {
   weight: number;
-  beta: number;
+  /** 1-day 95% parametric VaR estimate (1.2% of |market value|). */
   var95: number;
 }
 
-function syntheticRow(p: Position, equity: number): SyntheticRow {
+// Per-position 1-day 95% VaR ≈ 1.65σ; with a ~0.73% daily vol assumption this
+// lands near 1.2% of notional. Beta is intentionally NOT fabricated — the
+// broker feed doesn't stream it, so the column renders "n/a".
+const DAILY_VAR95_FRACTION = 0.012;
+
+function rowMeta(p: Position, equity: number): RowMeta {
   return {
     weight: equity > 0 ? p.market_value / equity : 0,
-    beta: 1.0, // Default to 1.0 for paper trading until live beta is streaming
-    var95: Math.round(Math.abs(p.market_value) * 0.012),
+    var95: Math.round(Math.abs(p.market_value) * DAILY_VAR95_FRACTION),
   };
 }
 
+function buildPositionsCsv(portfolio: Portfolio): string {
+  const header = [
+    "ticker", "side", "qty", "avg_entry_price", "market_value",
+    "weight_pct", "var95_1d", "unrealized_pnl",
+  ];
+  const rows = portfolio.positions.map((p) => {
+    const meta = rowMeta(p, portfolio.equity);
+    return [
+      p.ticker,
+      p.qty >= 0 ? "LONG" : "SHORT",
+      p.qty,
+      p.avg_entry_price,
+      p.market_value,
+      (meta.weight * 100).toFixed(2),
+      meta.var95,
+      p.unrealized_pnl,
+    ].join(",");
+  });
+  return [header.join(","), ...rows].join("\n");
+}
+
+function downloadCsv(filename: string, csv: string): void {
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 function RiskPanelBody({ portfolio }: { portfolio: Portfolio }) {
+  const gross = portfolio.positions.reduce((sum, p) => sum + Math.abs(p.market_value), 0);
+  const net = portfolio.positions.reduce((sum, p) => sum + p.market_value, 0);
+  const leverage = portfolio.equity > 0 ? gross / portfolio.equity : 0;
+  const totalVar = portfolio.positions.reduce((sum, p) => sum + rowMeta(p, portfolio.equity).var95, 0);
   return (
     <>
       <div
@@ -56,11 +97,11 @@ function RiskPanelBody({ portfolio }: { portfolio: Portfolio }) {
           fontSize: 12,
         }}
       >
-        <Stat label="Gross"      value={`$${(portfolio.equity / 1000).toFixed(1)}k`} />
-        <Stat label="Net"        value={`$${((portfolio.equity - portfolio.cash) / 1000).toFixed(1)}k`} />
-        <Stat label="Leverage"   value="1.00×" />
-        <Stat label="β-portfolio" value="1.00" />
-        <Stat label="VaR₉₅ 1d"   value="--" />
+        <Stat label="Gross"      value={`$${(gross / 1000).toFixed(1)}k`} />
+        <Stat label="Net"        value={`$${(net / 1000).toFixed(1)}k`} />
+        <Stat label="Leverage"   value={`${leverage.toFixed(2)}×`} />
+        <Stat label="β-portfolio" value="n/a" />
+        <Stat label="VaR₉₅ 1d"   value={`$${totalVar.toLocaleString()}`} />
       </div>
 
       <table className="lx-table">
@@ -87,7 +128,7 @@ function RiskPanelBody({ portfolio }: { portfolio: Portfolio }) {
             </tr>
           ) : (
             portfolio.positions.map((p) => {
-              const meta = syntheticRow(p, portfolio.equity);
+              const meta = rowMeta(p, portfolio.equity);
               const side: "long" | "short" = p.qty >= 0 ? "long" : "short";
               const pnlColor = p.unrealized_pnl >= 0 ? "var(--green)" : "var(--red)";
               return (
@@ -98,7 +139,7 @@ function RiskPanelBody({ portfolio }: { portfolio: Portfolio }) {
                   <td className="r">{p.avg_entry_price.toFixed(2)}</td>
                   <td className="r">${p.market_value.toLocaleString()}</td>
                   <td className="r">{formatPct(meta.weight, 1)}</td>
-                  <td className="r">{meta.beta.toFixed(2)}</td>
+                  <td className="r lx-dim">n/a</td>
                   <td className="r" style={{ color: "var(--amber)" }}>${meta.var95}</td>
                   <td className="r" style={{ color: pnlColor, fontWeight: 600 }}>
                     {p.unrealized_pnl >= 0 ? "+" : "−"}${Math.abs(p.unrealized_pnl).toLocaleString()}
@@ -138,7 +179,19 @@ export function RiskPanel() {
         <div>
           <div className="lx-label">Risk · Positions</div>
         </div>
-        <button className="lx-btn ghost" type="button">EXPORT</button>
+        <button
+          className="lx-btn ghost"
+          type="button"
+          disabled={!portfolio || portfolio.positions.length === 0}
+          title={portfolio && portfolio.positions.length > 0 ? "Download positions as CSV" : "No positions to export"}
+          onClick={() => {
+            if (!portfolio) return;
+            const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+            downloadCsv(`lumina-positions-${stamp}.csv`, buildPositionsCsv(portfolio));
+          }}
+        >
+          EXPORT
+        </button>
       </header>
 
       {error && (

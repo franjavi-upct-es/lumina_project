@@ -103,12 +103,15 @@ export function AppShell({ active, children, arenaBadge }: AppShellProps) {
             <span className="lx-dot" />
             MARKET {marketStatus}
           </span>
-          <span className="lx-pill">
-            TICK {clock}
+          <span className="lx-pill" title="Local wall-clock time">
+            CLOCK {clock}
           </span>
-          <span className="lx-pill">
-            RUN —
-          </span>
+          {demoActive && (
+            <span className="lx-pill warn" title="Showing synthetic demo data">
+              <span className="lx-dot" />
+              DEMO
+            </span>
+          )}
           <span className={`lx-pill ${health.healthy ? "info" : "warn"}`}>
             <span className="lx-dot" />
             {regimeStatus}
