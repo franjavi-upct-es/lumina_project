@@ -34,6 +34,17 @@ _LOCK_TTL_SECONDS = 6 * 3600
 
 
 @dataclass(slots=True)
+class EquitySample:
+    """One timestamped point in an episode or aggregate equity curve."""
+
+    time: datetime
+    equity: float
+
+    def as_result_payload(self) -> dict[str, str | float]:
+        return {"time": self.time.isoformat(), "equity": self.equity}
+
+
+@dataclass(slots=True)
 class EpisodeMetrics:
     ticker: str
     sharpe: float
@@ -41,6 +52,7 @@ class EpisodeMetrics:
     total_return: float
     steps: int
     synthetic: bool
+    equity_curve: list[EquitySample]
 
 
 @dataclass(slots=True)
@@ -50,8 +62,9 @@ class BacktestMetrics:
     total_return: float
     steps: int
     synthetic_tickers: int
+    equity_curve: list[EquitySample]
 
-    def as_result_payload(self) -> dict[str, float | int | str]:
+    def as_result_payload(self) -> dict[str, Any]:
         return {
             "status": "completed",
             "sharpe": self.sharpe,
@@ -59,6 +72,9 @@ class BacktestMetrics:
             "total_return": self.total_return,
             "steps": self.steps,
             "synthetic_tickers": self.synthetic_tickers,
+            "equity_curve": [
+                point.as_result_payload() for point in self.equity_curve
+            ],
         }
 
 
@@ -103,7 +119,9 @@ class BacktestWorker:
 
     async def run_once(self) -> int:
         processed = 0
-        async for raw_key in self.redis.client.scan_iter(match=f"{_REQUEST_PREFIX}*", count=100):
+        async for raw_key in self.redis.client.scan_iter(
+            match=f"{_REQUEST_PREFIX}*", count=100
+        ):
             key = _decode(raw_key)
             if await self._process_key(key):
                 processed += 1
@@ -112,7 +130,9 @@ class BacktestWorker:
     async def _process_key(self, key: str) -> bool:
         run_id = key.removeprefix(_REQUEST_PREFIX)
         lock_key = _LOCK_PREFIX + run_id
-        claimed = await self.redis.client.set(lock_key, b"1", ex=_LOCK_TTL_SECONDS, nx=True)
+        claimed = await self.redis.client.set(
+            lock_key, b"1", ex=_LOCK_TTL_SECONDS, nx=True
+        )
         if not claimed:
             return False
 
@@ -145,7 +165,9 @@ class BacktestWorker:
             return True
         except Exception as exc:
             logger.exception("Backtest {} failed", run_id)
-            await self._set_result(run_id, {"status": "failed", "failure_reason": str(exc)})
+            await self._set_result(
+                run_id, {"status": "failed", "failure_reason": str(exc)}
+            )
             await self.timescale.upsert_backtest_run(run_id, "failed")
             await self.redis.client.delete(key)
             return True
@@ -169,7 +191,9 @@ async def execute_backtest(
     settings: Settings,
 ) -> BacktestMetrics:
     """Run one dashboard backtest request and log it to MLflow."""
-    tickers = [ticker.strip().upper() for ticker in req.tickers if ticker.strip()]
+    tickers = [
+        ticker.strip().upper() for ticker in req.tickers if ticker.strip()
+    ]
     if not tickers:
         raise ValueError("backtest request has no tickers")
 
@@ -193,7 +217,9 @@ async def execute_backtest(
             }
         )
         for ticker in tickers:
-            rows = await timescale.get_historical_window_rows(ticker, start, end, freq="1d")
+            rows = await timescale.get_historical_window_rows(
+                ticker, start, end, freq="1d"
+            )
             episode = _episode_from_rows(ticker, rows)
             if episode is None:
                 if not settings.ALLOW_SYNTHETIC_SIMULATION_FALLBACK:
@@ -206,6 +232,8 @@ async def execute_backtest(
                     ticker=ticker,
                     n_steps=settings.BACKTEST_SYNTHETIC_STEPS,
                     seed=_seed_for(run_id, ticker),
+                    start=start,
+                    end=end,
                 )
             metrics = _run_episode(
                 ticker=ticker,
@@ -237,11 +265,15 @@ async def execute_backtest(
         return aggregate
 
 
-def _episode_from_rows(ticker: str, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _episode_from_rows(
+    ticker: str, rows: list[dict[str, Any]]
+) -> dict[str, Any] | None:
     if len(rows) < 3:
         return None
     sorted_rows = sorted(rows, key=lambda row: row["time"])
-    prices = np.asarray([float(row["close"]) for row in sorted_rows], dtype=np.float32)
+    prices = np.asarray(
+        [float(row["close"]) for row in sorted_rows], dtype=np.float32
+    )
     if prices.size < 3 or np.any(prices <= 0):
         return None
 
@@ -249,24 +281,49 @@ def _episode_from_rows(ticker: str, rows: list[dict[str, Any]]) -> dict[str, Any
     log_returns = np.diff(np.log(prices), prepend=np.log(prices[0]))
     return {
         "prices": prices,
-        "market_states": rng.standard_normal((len(prices), NEXUS_OUTPUT_DIM)).astype(np.float32)
+        "market_states": rng.standard_normal(
+            (len(prices), NEXUS_OUTPUT_DIM)
+        ).astype(np.float32)
         * 0.1,
         "volatility": np.abs(log_returns).astype(np.float32),
         "uncertainties": np.full(len(prices), 0.2, dtype=np.float32),
-        "open": np.asarray([float(row["open"]) for row in sorted_rows], dtype=np.float32),
-        "high": np.asarray([float(row["high"]) for row in sorted_rows], dtype=np.float32),
-        "low": np.asarray([float(row["low"]) for row in sorted_rows], dtype=np.float32),
+        "open": np.asarray(
+            [float(row["open"]) for row in sorted_rows], dtype=np.float32
+        ),
+        "high": np.asarray(
+            [float(row["high"]) for row in sorted_rows], dtype=np.float32
+        ),
+        "low": np.asarray(
+            [float(row["low"]) for row in sorted_rows], dtype=np.float32
+        ),
         "close": prices,
-        "volume": np.asarray([float(row["volume"] or 0) for row in sorted_rows], dtype=np.float32),
+        "volume": np.asarray(
+            [float(row["volume"] or 0) for row in sorted_rows], dtype=np.float32
+        ),
         "ticker": ticker,
         "synthetic": False,
+        "timestamps": [_ensure_utc(row["time"]) for row in sorted_rows],
     }
 
 
-def _synthetic_episode(*, ticker: str, n_steps: int, seed: int) -> dict[str, Any]:
+def _synthetic_episode(
+    *,
+    ticker: str,
+    n_steps: int,
+    seed: int,
+    start: datetime,
+    end: datetime,
+) -> dict[str, Any]:
     rng = np.random.default_rng(seed)
     episode = jump_diffusion_episode(max(3, n_steps), rng=rng)
     episode["ticker"] = ticker
+    n_timestamps = len(episode["prices"])
+    timestamp_values = np.linspace(
+        start.timestamp(), end.timestamp(), num=n_timestamps
+    )
+    episode["timestamps"] = [
+        datetime.fromtimestamp(value, tz=UTC) for value in timestamp_values
+    ]
     return episode
 
 
@@ -286,11 +343,25 @@ def _run_episode(
     rewards: list[float] = []
     done = False
     while not done:
-        action, _log_prob, _value, _uncertainty, _vetoed = agent.act(obs, deterministic=True)
+        action, _log_prob, _value, _uncertainty, _vetoed = agent.act(
+            obs, deterministic=True
+        )
         obs, reward, terminated, truncated, info = env.step(action)
         equities.append(float(info["equity"]))
         rewards.append(float(reward))
         done = bool(terminated or truncated)
+
+    raw_timestamps = episode.get("timestamps")
+    if raw_timestamps is None or len(raw_timestamps) < len(equities):
+        raise ValueError(
+            f"episode for {ticker} has no timestamp for every equity point"
+        )
+    equity_curve = [
+        EquitySample(time=_ensure_utc(timestamp), equity=equity)
+        for timestamp, equity in zip(
+            raw_timestamps[: len(equities)], equities, strict=True
+        )
+    ]
 
     return EpisodeMetrics(
         ticker=ticker,
@@ -299,6 +370,7 @@ def _run_episode(
         total_return=equities[-1] / max(equities[0], 1e-9) - 1.0,
         steps=len(rewards),
         synthetic=bool(episode.get("synthetic", False)),
+        equity_curve=equity_curve,
     )
 
 
@@ -311,7 +383,50 @@ def _aggregate_metrics(items: list[EpisodeMetrics]) -> BacktestMetrics:
         total_return=float(np.mean([item.total_return for item in items])),
         steps=int(sum(item.steps for item in items)),
         synthetic_tickers=sum(1 for item in items if item.synthetic),
+        equity_curve=_aggregate_equity_curves(items),
     )
+
+
+def _aggregate_equity_curves(
+    items: list[EpisodeMetrics],
+) -> list[EquitySample]:
+    """Combine equal-capital ticker sleeves on their timestamp union.
+
+    Each requested ticker is backtested independently with the same initial
+    capital. Carrying the last observation forward and averaging sleeve equity
+    preserves that contract even when exchanges have missing bars. The final
+    curve return therefore equals the arithmetic mean used by
+    :func:`_aggregate_metrics`.
+    """
+    if not items:
+        return []
+    if any(not item.equity_curve for item in items):
+        raise ValueError("cannot aggregate an empty episode equity curve")
+
+    timeline = sorted(
+        {point.time for item in items for point in item.equity_curve}
+    )
+    indices = [0] * len(items)
+    aggregate: list[EquitySample] = []
+    for timestamp in timeline:
+        sleeve_equities: list[float] = []
+        for item_index, item in enumerate(items):
+            curve = item.equity_curve
+            point_index = indices[item_index]
+            while (
+                point_index + 1 < len(curve)
+                and curve[point_index + 1].time <= timestamp
+            ):
+                point_index += 1
+            indices[item_index] = point_index
+            sleeve_equities.append(curve[point_index].equity)
+        aggregate.append(
+            EquitySample(
+                time=timestamp,
+                equity=float(np.mean(sleeve_equities)),
+            )
+        )
+    return aggregate
 
 
 def _sharpe_from_equity(equities: list[float]) -> float:

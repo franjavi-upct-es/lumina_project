@@ -12,7 +12,13 @@ from backend.simulation.arena import worker as arena_worker
 class HoldAgent:
     def act(self, state: np.ndarray, deterministic: bool = False):
         assert state.shape == (NEXUS_OUTPUT_DIM + 4,)
-        return np.array([0.0, 0.0, -1.0, 0.0], dtype=np.float32), 0.0, 0.0, 0.2, False
+        return (
+            np.array([0.0, 0.0, -1.0, 0.0], dtype=np.float32),
+            0.0,
+            0.0,
+            0.2,
+            False,
+        )
 
 
 def _rows(n: int) -> list[dict]:
@@ -52,6 +58,18 @@ def test_backtest_episode_from_rows_and_run_episode() -> None:
     assert metrics.steps == 9
     assert metrics.synthetic is False
     assert metrics.max_drawdown >= 0.0
+    assert len(metrics.equity_curve) == metrics.steps + 1
+    assert metrics.equity_curve[0].time == _rows(10)[0]["time"]
+    assert metrics.equity_curve[0].equity == 100_000.0
+
+    aggregate = backtest_worker._aggregate_metrics([metrics])
+    payload = aggregate.as_result_payload()
+    assert payload["equity_curve"] == [
+        point.as_result_payload() for point in metrics.equity_curve
+    ]
+    assert (
+        payload["equity_curve"][-1]["equity"] == metrics.equity_curve[-1].equity
+    )
 
 
 def test_arena_historical_episode_requires_enough_rows_and_perturbs() -> None:

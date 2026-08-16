@@ -144,6 +144,10 @@ class BacktestResultResponse(BaseModel):
     max_drawdown: float | None = None
     total_return: float | None = None
     failure_reason: str | None = None
+    # Optional equity-curve sample so the dashboard can render a chart, not just
+    # aggregate metrics. Populated by the worker / demo seed when available;
+    # remains ``None`` for runs that predate it.
+    equity_curve: list[EquityPoint] | None = None
 
 
 # ----- Data -----------------------------------------------------------------

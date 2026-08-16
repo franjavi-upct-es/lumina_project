@@ -109,12 +109,17 @@ nav:
           - cognition_layer/index.md
           - "PPO Agent and Uncertainty Gate": cognition_layer/ppo_agent.md
           - "Spartan Curriculum: Training Pipeline": cognition_layer/spartan.md
+          - "Behavioural-Cloning Data Contract": cognition_layer/bc_data_contract.md
     - "Execution Engine and Safety System":
           - execution/index.md
+          - "Execution Orchestrator and Broker Adapters": execution/orchestrator.md
+          - "Safety System: Arbitrator, Rules, and Kill Switch": execution/safety_system.md
     - Simulation and Spartan Arena:
           - simulation/index.md
+          - "Autonomous Trader: Evolution and Safety Sandboxes": simulation/autonomous_trader_sandboxes.md
     - Backend API:
           - backend/index.md
+          - "Backtesting API": backend/backtest.md
     - Frontend Dashboard:
           - frontend/index.md
     - Infraestructure and Deployment:

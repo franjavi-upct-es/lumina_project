@@ -33,7 +33,9 @@ from backend.execution.safety.kill_switch import KillSwitchState
 def fake_redis() -> AsyncMock:
     """Mock RedisCache."""
     r = AsyncMock()
-    r.health_check = AsyncMock(return_value={"connected": True, "latency_ms": 0.4})
+    r.health_check = AsyncMock(
+        return_value={"connected": True, "latency_ms": 0.4}
+    )
     r.client = MagicMock()
     r.client.get = AsyncMock(return_value=None)
     r.client.set = AsyncMock(return_value=True)
@@ -43,7 +45,9 @@ def fake_redis() -> AsyncMock:
 @pytest.fixture
 def fake_timescale() -> AsyncMock:
     t = AsyncMock()
-    t.health_check = AsyncMock(return_value={"connected": True, "latency_ms": 1.2})
+    t.health_check = AsyncMock(
+        return_value={"connected": True, "latency_ms": 1.2}
+    )
     t.get_historical_window_rows = AsyncMock(
         return_value=[
             {
@@ -64,7 +68,9 @@ def fake_timescale() -> AsyncMock:
 @pytest.fixture
 def fake_broker() -> AsyncMock:
     b = AsyncMock()
-    b.health_check = AsyncMock(return_value={"connected": True, "equity": 100_000.0})
+    b.health_check = AsyncMock(
+        return_value={"connected": True, "equity": 100_000.0}
+    )
     b.get_account = AsyncMock(
         return_value=AccountSnapshot(
             equity=100_000.0,
@@ -92,7 +98,9 @@ def fake_kill_switch() -> MagicMock:
 
 
 @pytest.fixture
-def client(fake_redis, fake_timescale, fake_broker, fake_kill_switch) -> TestClient:
+def client(
+    fake_redis, fake_timescale, fake_broker, fake_kill_switch
+) -> TestClient:
     """Build a TestClient with all four backing services overridden."""
     reset_broker_singleton()
     app = create_app()
@@ -118,7 +126,10 @@ def test_health_endpoint_returns_degraded_when_redis_down(
     client: TestClient,
     fake_redis: AsyncMock,
 ) -> None:
-    fake_redis.health_check.return_value = {"connected": False, "error": "ECONNREFUSED"}
+    fake_redis.health_check.return_value = {
+        "connected": False,
+        "error": "ECONNREFUSED",
+    }
     response = client.get("/api/monitoring/health")
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
@@ -133,7 +144,9 @@ def test_health_endpoint_returns_down_when_kill_switch_armed(
     assert response.json()["status"] == "down"
 
 
-def test_portfolio_endpoint_returns_account_snapshot(client: TestClient) -> None:
+def test_portfolio_endpoint_returns_account_snapshot(
+    client: TestClient,
+) -> None:
     response = client.get("/api/portfolio")
     assert response.status_code == 200
     body = response.json()
@@ -168,6 +181,36 @@ def test_ohlcv_endpoint_returns_lightweight_rows(
         }
     ]
     fake_timescale.get_historical_window_rows.assert_awaited_once()
+
+
+def test_backtest_result_includes_equity_curve(
+    client: TestClient,
+    fake_redis: AsyncMock,
+) -> None:
+    """A completed run's Redis payload surfaces its equity_curve to the API."""
+    import json
+
+    fake_redis.client.get = AsyncMock(
+        return_value=json.dumps(
+            {
+                "status": "completed",
+                "sharpe": 1.4,
+                "max_drawdown": 0.1,
+                "total_return": 0.2,
+                "equity_curve": [
+                    {"time": "2024-01-01T00:00:00Z", "equity": 100000.0},
+                    {"time": "2024-01-02T00:00:00Z", "equity": 101000.0},
+                ],
+            }
+        )
+    )
+    response = client.get("/api/backtest/results/bt_demo")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["equity_curve"] is not None
+    assert len(body["equity_curve"]) == 2
+    assert body["equity_curve"][0]["equity"] == 100000.0
 
 
 def test_metrics_endpoint_returns_prometheus_text(client: TestClient) -> None:

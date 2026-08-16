@@ -57,7 +57,9 @@ async def run_backtest(
     """
     run_id = f"bt_{uuid.uuid4().hex[:12]}"
     payload = req.model_dump(mode="json")
-    await redis.client.set(_request_key(run_id), json.dumps(payload), ex=24 * 3600)
+    await redis.client.set(
+        _request_key(run_id), json.dumps(payload), ex=24 * 3600
+    )
     await redis.client.set(
         _result_key(run_id),
         json.dumps({"status": "pending"}),
@@ -111,9 +113,12 @@ async def get_results(
     max_drawdown = data.get("max_drawdown")
     total_return = data.get("total_return")
     failure_reason = data.get("failure_reason")
+    equity_curve = data.get("equity_curve")
 
     # Keep Timescale synced
-    await ts.upsert_backtest_run(run_id, status, sharpe, max_drawdown, total_return)
+    await ts.upsert_backtest_run(
+        run_id, status, sharpe, max_drawdown, total_return
+    )
 
     return BacktestResultResponse(
         run_id=run_id,
@@ -122,4 +127,5 @@ async def get_results(
         max_drawdown=max_drawdown,
         total_return=total_return,
         failure_reason=failure_reason,
+        equity_curve=equity_curve,
     )

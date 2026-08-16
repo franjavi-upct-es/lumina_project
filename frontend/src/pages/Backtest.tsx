@@ -1,14 +1,16 @@
 // frontend/src/pages/Backtest.tsx
 //
-// Historical-simulation page. Top "Configure · New Run" card replaces
-// the flat form with a chip-based universe picker, window range,
-// initial capital and a 5-step stepper (Universe / Window / Strategy /
-// Risk / Review). Body renders the current run summary and a clickable
+// Historical-simulation page. Top "Configure · New Run" card holds a
+// chip-based universe picker, window range and initial capital, with a
+// non-interactive progress strip reflecting which inputs are complete. Body
+// renders the selected run's equity curve + metrics and a clickable
 // run-history list.
 
 import { useEffect, useState } from "react";
 import { backtestApi } from "../api/backtest";
+import { EquityCurve } from "../components/dashboard/EquityCurve";
 import type { BacktestRequest, BacktestResult } from "../types/backtest.types";
+import type { EquityPoint } from "../types/market.types";
 
 const POLL_INTERVAL_MS = 2_000;
 const POLL_MAX_DURATION_MS = 5 * 60 * 1_000;
@@ -27,7 +29,18 @@ const DEFAULT_FORM: FormState = {
   initialCapital: "100000",
 };
 
-const STEPS = ["Universe", "Window", "Strategy", "Risk", "Review"];
+// Progress markers reflecting the REAL inputs the backtest API accepts. These
+// are status indicators, not a wizard — there is no separate Strategy/Risk
+// configuration step on the backend, so we don't pretend there is one.
+function stepStatus(form: FormState): Array<{ label: string; done: boolean }> {
+  const capital = Number(form.initialCapital);
+  return [
+    { label: "Universe", done: form.tickers.length > 0 },
+    { label: "Window", done: Boolean(form.start && form.end && form.start < form.end) },
+    { label: "Capital", done: Number.isFinite(capital) && capital > 0 },
+    { label: "Review", done: validateForm(form) === null },
+  ];
+}
 
 function validateForm(form: FormState): string | null {
   if (!form.start || !form.end) return "Both start and end dates are required.";
@@ -53,6 +66,7 @@ interface HistoryRow {
   drawdown?: number | null;
   status: BacktestResult["status"];
   failureReason?: string | null;
+  equityCurve?: EquityPoint[] | null;
 }
 
 export function Backtest() {
@@ -61,7 +75,6 @@ export function Backtest() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BacktestResult | null>(null);
-  const [activeStep, setActiveStep] = useState<number>(1);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [liveHistory, setLiveHistory] = useState<HistoryRow[]>([]);
 
@@ -165,21 +178,16 @@ export function Backtest() {
         >
           <div className="lx-label">Configure · New Run</div>
           <div style={{ display: "flex", gap: 18, alignItems: "center" }}>
-            {STEPS.map((label, i) => {
-              const idx = i + 1;
-              const status = idx < activeStep ? "done" : idx === activeStep ? "active" : "";
-              return (
-                <button
-                  key={label}
-                  className={`lx-step ${status}`}
-                  onClick={() => setActiveStep(idx)}
-                  style={{ background: "transparent", border: 0, padding: 0 }}
-                >
-                  <span className="lx-step-num">{idx}</span>
-                  {label}
-                </button>
-              );
-            })}
+            {stepStatus(form).map((step, i) => (
+              <span
+                key={step.label}
+                className={`lx-step ${step.done ? "done" : ""}`}
+                title={step.done ? `${step.label} ready` : `${step.label} incomplete`}
+              >
+                <span className="lx-step-num">{step.done ? "✓" : i + 1}</span>
+                {step.label}
+              </span>
+            ))}
           </div>
         </header>
 
@@ -343,9 +351,11 @@ function RunChartCard({
       </section>
     );
   }
-  const ret = liveResult?.run_id === runId ? liveResult.total_return ?? row.ret : row.ret;
-  const sharpe = liveResult?.run_id === runId ? liveResult.sharpe ?? row.sharpe : row.sharpe;
-  const dd = liveResult?.run_id === runId ? liveResult.max_drawdown ?? row.drawdown : row.drawdown;
+  const isLive = liveResult?.run_id === runId;
+  const ret = isLive ? liveResult!.total_return ?? row.ret : row.ret;
+  const sharpe = isLive ? liveResult!.sharpe ?? row.sharpe : row.sharpe;
+  const dd = isLive ? liveResult!.max_drawdown ?? row.drawdown : row.drawdown;
+  const equityCurve = (isLive ? liveResult!.equity_curve : undefined) ?? row.equityCurve ?? [];
   return (
     <section className="lx-panel">
       <header
@@ -381,9 +391,15 @@ function RunChartCard({
           {liveResult?.run_id === runId ? liveResult.failure_reason : row.failureReason}
         </div>
       )}
-      <div className="lx-dim" style={{ padding: "50px 12px", textAlign: "center", fontSize: 13 }}>
-        Aggregate metrics are real. Equity-curve samples are not exposed by the backtest API yet.
-      </div>
+      {equityCurve.length >= 2 ? (
+        <EquityCurve data={equityCurve} height={260} />
+      ) : (
+        <div className="lx-dim" style={{ padding: "50px 12px", textAlign: "center", fontSize: 13 }}>
+          {row.status === "completed"
+            ? "This run did not return an equity curve."
+            : "Equity curve appears here once the run completes."}
+        </div>
+      )}
     </section>
   );
 }
@@ -474,6 +490,7 @@ function resultToHistoryRow(result: BacktestResult, form?: FormState): HistoryRo
     drawdown: result.max_drawdown,
     status: result.status,
     failureReason: result.failure_reason,
+    equityCurve: result.equity_curve,
   };
 }
 
