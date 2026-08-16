@@ -8,7 +8,8 @@
     - [gh:backend/config/constants.py]
     - [gh:scripts/train.sh]
     - [gh:scripts/train_agent.py]
-    - [gh:scripts/train_from_feedback.py]
+    - [gh:scripts/build_bc_dataset.py]
+    - [gh:scripts/train_bc.py]
 
 The Spartan Curriculum is the master training protocol for the Lumina V3
 cognitive agent. It employs a three-phase progression designed to move the
@@ -79,9 +80,10 @@ The system supports three sources for expert data:
 2. **Historical BC:** Real latent states pulled from `TimescaleDB` and processed
    through the `HistoricalEpisodeGenerator`
    [gh:backend/cognition/training/trainer.py#L146-L158]
-3. **Feedback Dataset:** An `.npz` file containing expert corrections or
-   high-quality historical trajectories, typically loaded via
-   `scripts/train_from_feedback.py` [gh:scripts/train_from_feedback.py#L15-L31]
+3. **Versioned BC Dataset:** A provenance-rich Parquet dataset built from real
+   episodes, trained/evaluated via `scripts/build_bc_dataset.py` and
+   `scripts/train_bc.py`. See the
+   [Behavioural-Cloning Data Contract](bc_data_contract.md).
 
 ### Implementation Details
 
@@ -176,9 +178,8 @@ The pipeline is triggered via the following CLI tools:
   [gh:scripts/train_agent.py#L1-L21]
 - `scripts/train.sh`: A shell wrapper using `uv run` for containerized
   environments [gh:scripts/train.sh#L1-L6]
-- `scripts/train_from_feedback.py`: Specifically for retraining the policy from
-  a master feedback dataset (`master_bc_dataset.npz`)
-  [gh:scripts/train_from_feedback.py]
+- `scripts/build_bc_dataset.py` / `scripts/train_bc.py`: Build and
+  train/evaluate on a versioned BC dataset (see the
+  [Behavioural-Cloning Data Contract](bc_data_contract.md)).
 
 **Sources:** [gh:scripts/train_agent.py#L70-L90]
-[gh:scripts/train_from_feedback.py#L15-L54]

@@ -28,28 +28,24 @@ entities and services that implement them.
 graph TD
 
    subgraph "Perception Layer (Layer 1)"
-      direction TB
       OHLCV["OHLCV Data"] --> TFT[TemporalFusionTransformer]
       NEWS["News/Filing"] --> DFE[DistilledFinancialEncoder]
       CORR[Correlations] --> GAT["GraphEncoder (GATv2)"]
    end
 
    subgraph "Fusion Layer (Layer 2)"
-      direction TB
-      TFT --> |128-d| DFN[DeepFusionNexus]
-      DFE --> |64-d| DFN
-      GAT --> |32-d| DFN
+      TFT --> |"128-d"| DFN[DeepFusionNexus]
+      DFE --> |"64-d"| DFN
+      GAT --> |"32-d"| DFN
       DFN --> |"256-d + Uncertainty"| SA[StateAssembler]
    end
 
    subgraph "Cognition Layer (Layer 3)"
-      direction TB
       SA --> PPO["PPOAgent"] --> UG[UncertaintyGate]
    end
 
 
    subgraph "Execution & Safety"
-      direction TB
       UG --> SAR["SafetyArbitrator"] --> BBI[BaseBroker Interface]
    end
 ```

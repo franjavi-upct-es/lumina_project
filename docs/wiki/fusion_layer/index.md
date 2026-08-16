@@ -12,7 +12,7 @@ The **Fusion Layer** (Layer 2) serves as the "Thalamus" of the Lumina V3
 architecture. Its primary role is to ingest the high-dimensional embeddings
 produced by the three modality-specific encoders and synthesize them into a
 unified, 256-dimensional **Latent State Representation**. This fused state
-provides the [Cognition Layer: RL Agent and Training](cognition_layer/index.md)
+provides the [Cognition Layer: RL Agent and Training](../cognition_layer/index.md)
 with a coherent view of the market, resolving conflicts between price action,
 news sentiment, and structural supply-chain pressures.
 
