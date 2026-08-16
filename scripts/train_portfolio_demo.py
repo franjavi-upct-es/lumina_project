@@ -9,13 +9,19 @@ from loguru import logger
 from backend.cognition.agent.policy_network import PolicyNetwork
 from backend.cognition.agent.ppo_agent import PPOAgent, PPOConfig
 from backend.cognition.agent.uncertainty_gate import UncertaintyGate
-from backend.config.constants import ACTION_DIM, NEXUS_OUTPUT_DIM, TARGET_TICKERS
+from backend.config.constants import (
+    ACTION_DIM,
+    NEXUS_OUTPUT_DIM,
+    TARGET_TICKERS,
+)
 from backend.data_engine.storage.timescale import get_timescale_store
 
 
 class MultiAssetTradingEnv:
     def __init__(self, ticker_data, initial_capital=0.0):
-        self.ticker_data = ticker_data  # dict: ticker -> {prices: [], dates: []}
+        self.ticker_data = (
+            ticker_data  # dict: ticker -> {prices: [], dates: []}
+        )
         self.tickers = sorted(list(ticker_data.keys()))
         self.initial_capital = initial_capital
 
@@ -27,14 +33,18 @@ class MultiAssetTradingEnv:
         self.n_steps = len(self.timeline)
 
         # Pre-process data into aligned matrices
-        self.price_matrix = np.zeros((self.n_steps, len(self.tickers)), dtype=np.float32)
+        self.price_matrix = np.zeros(
+            (self.n_steps, len(self.tickers)), dtype=np.float32
+        )
         for i, date in enumerate(self.timeline):
             for j, ticker in enumerate(self.tickers):
                 # Simple forward fill for missing data (e.g. before IPO)
                 # In real scenario, we'd handle "not yet active"
                 d_idx = ticker_data[ticker]["date_to_idx"].get(date)
                 if d_idx is not None:
-                    self.price_matrix[i, j] = ticker_data[ticker]["prices"][d_idx]
+                    self.price_matrix[i, j] = ticker_data[ticker]["prices"][
+                        d_idx
+                    ]
                 else:
                     if i > 0:
                         self.price_matrix[i, j] = self.price_matrix[i - 1, j]
@@ -47,8 +57,12 @@ class MultiAssetTradingEnv:
         self.t = 0
         self.equity = self.initial_capital
         self.peak_equity = self.initial_capital
-        self.positions = np.zeros(len(self.tickers), dtype=np.float32)  # fraction of current equity
-        self.portfolio_values = np.zeros(len(self.tickers), dtype=np.float32)  # in dollars
+        self.positions = np.zeros(
+            len(self.tickers), dtype=np.float32
+        )  # fraction of current equity
+        self.portfolio_values = np.zeros(
+            len(self.tickers), dtype=np.float32
+        )  # in dollars
         return self._get_obs_for_ticker(0)
 
     def _get_obs_for_ticker(self, ticker_idx):
@@ -58,7 +72,9 @@ class MultiAssetTradingEnv:
         price = self.price_matrix[self.t, ticker_idx]
 
         rng = np.random.default_rng(self.t + ticker_idx)
-        market_state = rng.standard_normal(NEXUS_OUTPUT_DIM).astype(np.float32) * 0.1
+        market_state = (
+            rng.standard_normal(NEXUS_OUTPUT_DIM).astype(np.float32) * 0.1
+        )
         # Add price signal
         if price > 0:
             market_state[0] = np.log(price) * 0.1
@@ -86,7 +102,9 @@ class MultiAssetTradingEnv:
         market_state = np.empty((n, NEXUS_OUTPUT_DIM), dtype=np.float32)
         for j in range(n):
             rng = np.random.default_rng(self.t + j)
-            market_state[j] = rng.standard_normal(NEXUS_OUTPUT_DIM).astype(np.float32) * 0.1
+            market_state[j] = (
+                rng.standard_normal(NEXUS_OUTPUT_DIM).astype(np.float32) * 0.1
+            )
         # Price signal in slot 0 (only where price > 0)
         mask = prices > 0
         market_state[mask, 0] = np.log(prices[mask]) * 0.1
@@ -161,7 +179,9 @@ async def main():
     ticker_data = {}
     logger.info("Loading data for all tickers...")
     for t in tickers:
-        df = await store.get_historical_window(t, start_date, end_date, freq="1d")
+        df = await store.get_historical_window(
+            t, start_date, end_date, freq="1d"
+        )
         if not df.is_empty():
             dates = df.select("time").to_numpy().squeeze().tolist()
             prices = df.select("close").to_numpy().squeeze().astype(np.float32)

@@ -73,10 +73,67 @@ class EnvConfig:
     from triggering during the 2020-crisis drill."""
     reward_scaling: float = 100.0
     risk_penalty_coef: float = 0.1
+    turnover_penalty_coef: float = 0.0
+    """Extra anti-churn penalty, as a **multiple of the realistic per-trade
+    cost** (slippage+commission), charged in the same PnL units as the reward:
+    ``coef * reward_scaling * trade_cost / capital``.
+
+    Because it is tied to the actual trade cost it scales naturally with trade
+    size *and* frequency and stays sane across episode lengths — the same
+    ``coef`` behaves consistently on a 240-step window and a 14k-step lifelong
+    episode (an earlier per-|Δposition| formulation blew up over long episodes:
+    ``0.05`` summed to ≈ −140 across a 14k-step life and sank the DR gate).
+
+    ``0.0`` (default) = no extra penalty (the realistic cost still debits
+    equity). ``1`` ≈ charge one extra trade-cost's worth; ``5``–``20`` applies
+    strong pressure. Too high and the agent goes inert (never trades)."""
+    benchmark_relative_reward: bool = False
+    """Reward *excess* return over a fully-invested buy-and-hold of the asset
+    (``reward ∝ (position − 1) · ret``) instead of raw PnL. With raw PnL the
+    optimal policy in a rising market is simply to stay fully long — the agent
+    is rewarded for the market's drift, not its own skill, and can 'pass' a gate
+    without any edge. Benchmark-relative makes holding score ~0, so only genuine
+    market-timing (more exposed into up-moves, less into down-moves) scores
+    positive and the acceptance gate certifies actual alpha. ``False`` (default)
+    keeps raw-PnL reward."""
     veto_penalty: float = 1.0
-    """Penalty subtracted from reward whenever the Safety Arbitrator vetoes."""
+    """Penalty subtracted from reward whenever the Safety Arbitrator vetoes
+    (``safety_mode='veto'`` only)."""
     portfolio_state_dim: int = 4
     """Number of bookkeeping features appended to the market_state."""
+    safety_mode: str = "veto"
+    """How the env applies position/size safety limits.
+
+    ``'veto'`` (default) — run the full :class:`SafetyArbitrator`: a fired rule
+    overrides the action to flat and subtracts ``veto_penalty``. This is the
+    realistic execution behaviour and is what the Arena / crisis-drill sims
+    want, since they test the agent *under* the live safety system.
+
+    ``'project'`` — enforce the same caps by **clamping** the target position
+    into the feasible set and executing that, with no penalty and no action
+    override. Use this for RL *training*: a veto that replaces the agent's
+    action and then penalises the original action corrupts PPO credit
+    assignment (the recorded action is not the one that was executed), which
+    stalls learning. Projection keeps the executed action equal to the
+    (clamped) sampled action so the reward reflects real trading skill.
+    Terminal risk (max-drawdown) still ends the episode in both modes."""
+    max_position: float = 1.0
+    """Hard cap on |target portfolio fraction| (projection mode)."""
+    max_size_per_trade: float = 0.5
+    """Cap on the per-step size factor in [0, 1] (projection mode). Mirrors
+    ``SafetyContext.max_size_per_trade`` so both modes enforce the same limit."""
+    observation_lag_steps: int = 0
+    """Data-appearance delay, in bars. The agent perceives the ``market_state``
+    from ``observation_lag_steps`` bars ago while PnL still settles on the true
+    current price — i.e. it acts on stale information and must learn to doubt.
+    ``0`` (default) reproduces the original zero-lag behaviour. This is the
+    simulation half of the live 'deliberation budget' (see
+    ``Settings.AGENT_DELIBERATION_MS``)."""
+    terminate_on_max_drawdown: bool = True
+    """When ``True`` (default), breaching ``max_drawdown_pct`` ends the episode
+    (the realistic 'hard kill'). Lifelong runs set this ``False`` so the agent
+    can make mistakes, draw down, and recover within one continuous life instead
+    of the episode terminating early."""
 
 
 class LuminaTradingEnv(gym.Env):

@@ -257,11 +257,16 @@ class TimescaleStore:
         """
         async with self._conn() as conn:
             rows = await conn.fetch(query, as_of)
-        edges = [(r["source_ticker"], r["target_ticker"], float(r["weight"])) for r in rows]
+        edges = [
+            (r["source_ticker"], r["target_ticker"], float(r["weight"]))
+            for r in rows
+        ]
         nodes = sorted({n for e in edges for n in (e[0], e[1])})
         return nodes, edges
 
-    async def insert_portfolio_record(self, time: datetime, equity: float, cash: float) -> None:
+    async def insert_portfolio_record(
+        self, time: datetime, equity: float, cash: float
+    ) -> None:
         async with self._conn() as conn:
             await conn.execute(
                 "INSERT INTO portfolio_history (time, equity, cash) VALUES ($1, $2, $3)",
@@ -301,7 +306,9 @@ class TimescaleStore:
                 total_return = COALESCE(EXCLUDED.total_return, backtest_runs.total_return)
         """
         async with self._conn() as conn:
-            await conn.execute(query, run_id, status, sharpe, max_drawdown, total_return)
+            await conn.execute(
+                query, run_id, status, sharpe, max_drawdown, total_return
+            )
 
     async def get_backtest_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         query = "SELECT * FROM backtest_runs ORDER BY created_at DESC LIMIT $1"

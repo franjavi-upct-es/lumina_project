@@ -27,6 +27,8 @@ artifacts/
 .vscode/
 site/
 mlflow.db
+.cache
+/bin/
 
 # Reports contain generated QA dumps, but the article source and figure assets
 # are repository deliverables.

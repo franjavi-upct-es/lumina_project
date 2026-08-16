@@ -35,9 +35,13 @@ class ArenaRunStatus(StrEnum):
 class VSNWeight(BaseModel):
     """One entry of the Temporal Fusion Transformer's Variable Selection Network."""
 
-    feature: str = Field(..., description="Feature name, e.g. 'rsi_14', 'volume', 'close'.")
+    feature: str = Field(
+        ..., description="Feature name, e.g. 'rsi_14', 'volume', 'close'."
+    )
     weight: float = Field(..., ge=0.0, le=1.0)
-    state: str = Field(..., description="Human label, e.g. 'overbought', 'neutral'.")
+    state: str = Field(
+        ..., description="Human label, e.g. 'overbought', 'neutral'."
+    )
 
 
 class GATEdgeCoefficient(BaseModel):
@@ -64,7 +68,9 @@ class AttributionPayload(BaseModel):
 
     cross_modal: CrossModalWeights
     tft_vsn_top: list[VSNWeight] = Field(default_factory=list, max_length=5)
-    gat_edges_top: list[GATEdgeCoefficient] = Field(default_factory=list, max_length=5)
+    gat_edges_top: list[GATEdgeCoefficient] = Field(
+        default_factory=list, max_length=5
+    )
     # LLM token importance is optional because Integrated Gradients is expensive
     # and may be disabled per-step. None = "not computed for this step".
     llm_top_tokens: list[tuple[str, float]] | None = None

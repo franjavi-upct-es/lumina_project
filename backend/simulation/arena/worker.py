@@ -82,7 +82,9 @@ class ArenaWorker:
 
     async def run_once(self) -> int:
         processed = 0
-        async for raw_key in self.redis.client.scan_iter(match=f"{_REQUEST_PREFIX}*", count=100):
+        async for raw_key in self.redis.client.scan_iter(
+            match=f"{_REQUEST_PREFIX}*", count=100
+        ):
             key = _decode(raw_key)
             if await self._process_key(key):
                 processed += 1
@@ -91,7 +93,9 @@ class ArenaWorker:
     async def _process_key(self, key: str) -> bool:
         run_id = key.removeprefix(_REQUEST_PREFIX)
         lock_key = _LOCK_PREFIX + run_id
-        claimed = await self.redis.client.set(lock_key, b"1", ex=_LOCK_TTL_SECONDS, nx=True)
+        claimed = await self.redis.client.set(
+            lock_key, b"1", ex=_LOCK_TTL_SECONDS, nx=True
+        )
         if not claimed:
             return False
 
@@ -115,7 +119,9 @@ class ArenaWorker:
                 await self.redis.client.delete(key)
             return True
         except Exception as exc:
-            logger.exception("Arena run {} failed before runner startup", run_id)
+            logger.exception(
+                "Arena run {} failed before runner startup", run_id
+            )
             await _mark_failed(self.timescale, UUID(run_id), str(exc))
             await self.redis.client.delete(key)
             return True
@@ -196,7 +202,9 @@ async def _build_env_factory(
 ) -> Callable[[int], LuminaTradingEnv]:
     start = _ensure_utc(metadata.start_date)
     end = _ensure_utc(metadata.end_date)
-    rows = await timescale.get_historical_window_rows(metadata.ticker, start, end, freq="1d")
+    rows = await timescale.get_historical_window_rows(
+        metadata.ticker, start, end, freq="1d"
+    )
     base_episode = _episode_from_rows(metadata.ticker, rows)
     if base_episode is None:
         if not settings.ALLOW_SYNTHETIC_SIMULATION_FALLBACK:
@@ -226,26 +234,40 @@ async def _build_env_factory(
     return factory
 
 
-def _episode_from_rows(ticker: str, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _episode_from_rows(
+    ticker: str, rows: list[dict[str, Any]]
+) -> dict[str, Any] | None:
     if len(rows) < 60:
         return None
     sorted_rows = sorted(rows, key=lambda row: row["time"])
-    prices = np.asarray([float(row["close"]) for row in sorted_rows], dtype=np.float32)
+    prices = np.asarray(
+        [float(row["close"]) for row in sorted_rows], dtype=np.float32
+    )
     if np.any(prices <= 0):
         return None
     rng = np.random.default_rng(_seed_for("arena-historical", ticker))
     log_returns = np.diff(np.log(prices), prepend=np.log(prices[0]))
     return {
         "prices": prices,
-        "market_states": rng.standard_normal((len(prices), NEXUS_OUTPUT_DIM)).astype(np.float32)
+        "market_states": rng.standard_normal(
+            (len(prices), NEXUS_OUTPUT_DIM)
+        ).astype(np.float32)
         * 0.1,
         "volatility": np.abs(log_returns).astype(np.float32),
         "uncertainties": np.full(len(prices), 0.2, dtype=np.float32),
-        "open": np.asarray([float(row["open"]) for row in sorted_rows], dtype=np.float32),
-        "high": np.asarray([float(row["high"]) for row in sorted_rows], dtype=np.float32),
-        "low": np.asarray([float(row["low"]) for row in sorted_rows], dtype=np.float32),
+        "open": np.asarray(
+            [float(row["open"]) for row in sorted_rows], dtype=np.float32
+        ),
+        "high": np.asarray(
+            [float(row["high"]) for row in sorted_rows], dtype=np.float32
+        ),
+        "low": np.asarray(
+            [float(row["low"]) for row in sorted_rows], dtype=np.float32
+        ),
         "close": prices,
-        "volume": np.asarray([float(row["volume"] or 0) for row in sorted_rows], dtype=np.float32),
+        "volume": np.asarray(
+            [float(row["volume"] or 0) for row in sorted_rows], dtype=np.float32
+        ),
         "ticker": ticker,
         "synthetic": False,
     }
@@ -264,13 +286,18 @@ def _perturb_episode(base: dict[str, Any], seed: int) -> dict[str, Any]:
     episode["close"] = episode["prices"]
     episode["market_states"] = (
         np.asarray(base["market_states"], dtype=np.float32)
-        + rng.standard_normal(np.asarray(base["market_states"]).shape).astype(np.float32) * 0.01
+        + rng.standard_normal(np.asarray(base["market_states"]).shape).astype(
+            np.float32
+        )
+        * 0.01
     )
     episode["synthetic"] = False
     return episode
 
 
-async def _watch_cancel(redis: RedisCache, runner: ArenaRunner, run_id: UUID) -> None:
+async def _watch_cancel(
+    redis: RedisCache, runner: ArenaRunner, run_id: UUID
+) -> None:
     cancel_key = _CANCEL_PREFIX + str(run_id)
     while True:
         if await redis.client.get(cancel_key):
@@ -280,7 +307,9 @@ async def _watch_cancel(redis: RedisCache, runner: ArenaRunner, run_id: UUID) ->
         await asyncio.sleep(0.5)
 
 
-async def _load_metadata(timescale: TimescaleStore, run_id: UUID) -> ArenaRunMetadata:
+async def _load_metadata(
+    timescale: TimescaleStore, run_id: UUID
+) -> ArenaRunMetadata:
     async with timescale._conn() as conn:
         row = await conn.fetchrow(
             """
@@ -308,7 +337,9 @@ async def _load_metadata(timescale: TimescaleStore, run_id: UUID) -> ArenaRunMet
     )
 
 
-async def _mark_failed(timescale: TimescaleStore, run_id: UUID, reason: str) -> None:
+async def _mark_failed(
+    timescale: TimescaleStore, run_id: UUID, reason: str
+) -> None:
     async with timescale._conn() as conn:
         await conn.execute(
             """
@@ -361,7 +392,9 @@ async def _persist_divergences(
         )
 
 
-async def _persist_pairs(timescale: TimescaleStore, pairs: list[CounterfactualPair]) -> None:
+async def _persist_pairs(
+    timescale: TimescaleStore, pairs: list[CounterfactualPair]
+) -> None:
     if not pairs:
         return
     records = [

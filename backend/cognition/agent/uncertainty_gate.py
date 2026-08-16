@@ -125,7 +125,9 @@ class UncertaintyGate:
         u : float — mean across dimensions of the per-dim std-dev.
         """
         if samples.ndim != 2:
-            raise ValueError(f"Expected (N, action_dim), got shape {samples.shape}")
+            raise ValueError(
+                f"Expected (N, action_dim), got shape {samples.shape}"
+            )
         if samples.shape[0] < 2:
             return 0.0
         return float(samples.std(axis=0, ddof=1).mean())
@@ -143,7 +145,10 @@ class UncertaintyGate:
         self._history.append(uncertainty)
         GATE_CURRENT_UNCERTAINTY.set(uncertainty)
 
-        if self._step < self.config.warmup_steps or len(self._history) < self.config.rolling_window:
+        if (
+            self._step < self.config.warmup_steps
+            or len(self._history) < self.config.rolling_window
+        ):
             return False
 
         rolling = float(np.mean(self._history))
@@ -153,13 +158,17 @@ class UncertaintyGate:
                 self._currently_vetoing = False
                 self._consecutive_vetoes = 0
                 GATE_ACTIVE.set(0)
-                logger.info(f"Uncertainty gate RELEASED (rolling u={rolling:.3f})")
+                logger.info(
+                    f"Uncertainty gate RELEASED (rolling u={rolling:.3f})"
+                )
         else:
             if rolling > self.config.threshold_high:
                 self._currently_vetoing = True
                 GATE_ACTIVE.set(1)
                 GATE_VETOES.labels(reason="epistemic").inc()
-                logger.warning(f"Uncertainty gate ENGAGED (rolling u={rolling:.3f})")
+                logger.warning(
+                    f"Uncertainty gate ENGAGED (rolling u={rolling:.3f})"
+                )
 
         if self._currently_vetoing:
             self._consecutive_vetoes += 1
@@ -197,7 +206,9 @@ class UncertaintyGate:
             "step": self._step,
             "currently_vetoing": self._currently_vetoing,
             "consecutive_vetoes": self._consecutive_vetoes,
-            "rolling_uncertainty": (float(np.mean(self._history)) if self._history else 0.0),
+            "rolling_uncertainty": (
+                float(np.mean(self._history)) if self._history else 0.0
+            ),
             "threshold_high": self.config.threshold_high,
             "threshold_low": self.config.threshold_low,
         }

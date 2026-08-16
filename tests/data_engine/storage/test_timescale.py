@@ -23,6 +23,14 @@ class FakeConnection:
         self.calls.append((query, args))
         return self.rows
 
+    async def fetchrow(self, query: str, *args: Any) -> dict[str, Any] | None:
+        self.calls.append((query, args))
+        return self.rows[0] if self.rows else None
+
+    async def execute(self, query: str, *args: Any) -> str:
+        self.calls.append((query, args))
+        return "INSERT 0 1"
+
 
 def _row() -> dict[str, Any]:
     return {

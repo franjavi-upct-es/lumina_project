@@ -1,5 +1,5 @@
 # .github/workflows/ci.yml
-# Continuous integration: lint, type-check, unit tests (backend) + build (frontend).
+# Continuous integration: lint, type-check, tests, docs, and production builds.
 # Everything Python runs through `uv` per the project convention.
 name: CI
 
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   backend-quality:
-    name: Backend — lint, type-check, unit tests
+    name: Backend — lint, type-check, tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -44,8 +44,15 @@ jobs:
       - name: Mypy type-check
         run: uv run mypy backend
 
-      - name: Pytest (unit only — integration needs Redis/Timescale)
-        run: uv run pytest -v -m "not integration"
+      - name: Pytest + coverage
+        run: >-
+          uv run pytest -v --cov=backend --cov-report=term --cov-fail-under=60
+
+      - name: Documentation (strict)
+        run: uv run mkdocs build --strict
+
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
 
   frontend-build:
     name: Frontend — type-check & build
@@ -65,6 +72,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test
+        run: npm run test:run
 
       - name: Build (tsc + vite)
         run: npm run build

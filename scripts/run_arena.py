@@ -45,17 +45,23 @@ def _build_env_factory(n_steps: int):
     return factory
 
 
-def _build_agent(state_dim: int, checkpoint: Path | None = None, device: str = "cpu") -> PPOAgent:
+def _build_agent(
+    state_dim: int, checkpoint: Path | None = None, device: str = "cpu"
+) -> PPOAgent:
     policy = PolicyNetwork(state_dim=state_dim, action_dim=ACTION_DIM)
     if checkpoint and checkpoint.exists():
         logger.info("Loading policy weights from {}", checkpoint)
-        policy.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=True))
+        policy.load_state_dict(
+            torch.load(checkpoint, map_location=device, weights_only=True)
+        )
     gate = UncertaintyGate()
     return PPOAgent(policy=policy, uncertainty_gate=gate, device=device)
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run a Spartan Arena execution.")
+    parser = argparse.ArgumentParser(
+        description="Run a Spartan Arena execution."
+    )
     parser.add_argument("--ticker", required=True)
     parser.add_argument(
         "--start",
@@ -113,7 +119,9 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _resolve_mlflow_tracking_uri(output_dir: Path, requested_uri: str | None) -> str:
+def _resolve_mlflow_tracking_uri(
+    output_dir: Path, requested_uri: str | None
+) -> str:
     if requested_uri:
         return requested_uri.strip()
 
@@ -127,12 +135,14 @@ def _resolve_mlflow_tracking_uri(output_dir: Path, requested_uri: str | None) ->
 
 
 class BoostedAgent:
-    def __init__(self, base_agent: PPOAgent, boost: float):
+    def __init__(self, base_agent: ArenaAgent, boost: float):
         self.base_agent = base_agent
         self.boost = boost
 
     def act(self, state: np.ndarray, deterministic: bool = False):
-        action, log_prob, value, uncertainty, vetoed = self.base_agent.act(state, deterministic)
+        action, log_prob, value, uncertainty, vetoed = self.base_agent.act(
+            state, deterministic
+        )
         # Apply boost to direction and sizing (indices 0 and 2)
         boosted_action = action.copy()
         boosted_action[0] = np.clip(boosted_action[0] * self.boost, -1, 1)
@@ -169,7 +179,9 @@ async def _main_async(args: argparse.Namespace) -> int:
         args.n_trajectories,
     )
 
-    agent = _build_agent(state_dim=args.state_dim, checkpoint=args.checkpoint, device=args.device)
+    agent: ArenaAgent = _build_agent(
+        state_dim=args.state_dim, checkpoint=args.checkpoint, device=args.device
+    )
     if args.action_boost != 1.0:
         agent = BoostedAgent(agent, args.action_boost)
 
@@ -195,16 +207,22 @@ async def _main_async(args: argparse.Namespace) -> int:
     # stdout for the operator. `print` is allowed in scripts (ruff override).
     print(f"run_id           : {result.run_id}")
     print(f"final status     : {result.status.value}")
-    print(f"divergences seen : {len(runner.divergence_analyzer.all_divergences())}")
-    print(f"avg step (ms)    : {runner.time_controller.average_duration_ms:.2f}")
+    print(
+        f"divergences seen : {len(runner.divergence_analyzer.all_divergences())}"
+    )
+    print(
+        f"avg step (ms)    : {runner.time_controller.average_duration_ms:.2f}"
+    )
     print(f"p95 step (ms)    : {runner.time_controller.p95_duration_ms:.2f}")
     print(f"artifact dir     : {args.output_dir}")
 
-    _save_arena_plot(runner, args.output_dir, result.run_id)
+    _save_arena_plot(runner, args.output_dir, str(result.run_id))
     return 0 if result.status.value == "COMPLETED" else 1
 
 
-def _save_arena_plot(runner: ArenaRunner, output_dir: Path, run_id: str) -> None:
+def _save_arena_plot(
+    runner: ArenaRunner, output_dir: Path, run_id: str
+) -> None:
     plt.figure(figsize=(12, 6))
 
     # Plot equity for each trajectory
@@ -212,10 +230,18 @@ def _save_arena_plot(runner: ArenaRunner, output_dir: Path, run_id: str) -> None
         steps = [r.step_index for r in records]
         # Simpler: Plot the cumulative rewards as a proxy for PnL
         rewards = np.array(
-            [r.realized_reward if r.realized_reward is not None else 0.0 for r in records]
+            [
+                r.realized_reward if r.realized_reward is not None else 0.0
+                for r in records
+            ]
         )
         cum_returns = np.cumsum(rewards / 100.0)  # Back to fractional
-        plt.plot(steps, 1.0 + cum_returns, alpha=0.6, label=f"Seed {runner.metadata.mc_seeds[tid]}")
+        plt.plot(
+            steps,
+            1.0 + cum_returns,
+            alpha=0.6,
+            label=f"Seed {runner.metadata.mc_seeds[tid]}",
+        )
 
     plt.axhline(y=1.0, color="black", linestyle="--", alpha=0.3)
     plt.title(
