@@ -298,7 +298,8 @@ class LuminaTradingEnv(gym.Env):
             self.config.base_slippage_bps * (1.0 + max(urgency, 0.0)) / 1e4
         )
         commission = self.config.commission_bps / 1e4
-        traded_notional = abs(delta) * self._equity
+        equity_before = self._equity
+        traded_notional = abs(delta) * equity_before
         cost = traded_notional * (slippage + commission)
         if abs(delta) > 1e-6:
             self._n_trades += 1
@@ -315,7 +316,8 @@ class LuminaTradingEnv(gym.Env):
 
         # --- PnL --------------------------------------------------------
         ret = (price_next - price_now) / price_now
-        pnl = self._equity * self._position * ret
+        pnl = equity_before * self._position * ret
+        benchmark_pnl = equity_before * ret
         self._equity += pnl - cost
         self._peak_equity = max(self._peak_equity, self._equity)
 

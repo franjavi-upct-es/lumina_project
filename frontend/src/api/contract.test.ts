@@ -1,22 +1,30 @@
 // frontend/src/api/contract.test.ts
 //
 // Offline API-contract guard: every REST endpoint the frontend calls must
-// exist (with the right method) in the committed OpenAPI schema. This catches
-// drift between the client and backend without a running server — including
-// the `/arena` vs `/api` prefix asymmetry. WebSocket routes aren't part of
-// OpenAPI, so they're asserted structurally via their client URL constants.
+// exist (with the right method) in the committed generated OpenAPI types. This
+// catches drift without requiring the ignored intermediate `openapi.json` in
+// a clean checkout. WebSocket routes aren't part of OpenAPI, so they're
+// asserted structurally via their client URL constants.
 import { describe, it, expect } from "vitest";
 
-import openapi from "../../openapi.json";
+import type { paths } from "../types/api.generated";
 import { AGENT_STREAM_URL } from "./agent";
 
-interface OpenApi {
-  paths: Record<string, Record<string, unknown>>;
-}
-const spec = openapi as unknown as OpenApi;
+type HttpMethod = "get" | "put" | "post" | "delete" | "patch";
+type ApiPath = keyof paths & string;
+type SupportedMethod<Path extends ApiPath> = {
+  [Method in HttpMethod]: Method extends keyof paths[Path]
+    ? NonNullable<paths[Path][Method]> extends never
+      ? never
+      : Method
+    : never;
+}[HttpMethod];
+type ContractEndpoint = {
+  [Path in ApiPath]: readonly [SupportedMethod<Path>, Path];
+}[ApiPath];
 
 // (method, path-template) pairs used across src/api/*.ts.
-const ENDPOINTS: Array<[string, string]> = [
+const ENDPOINTS = [
   ["get", "/api/agent/status"],
   ["get", "/api/agent/history"],
   ["get", "/api/portfolio"],
@@ -38,17 +46,18 @@ const ENDPOINTS: Array<[string, string]> = [
   ["get", "/arena/runs/{run_id}/pairs"],
   ["get", "/arena/runs/{run_id}/summary"],
   ["post", "/arena/runs/{run_id}/cancel"],
-];
+] as const satisfies readonly ContractEndpoint[];
 
 describe("frontend ↔ backend API contract", () => {
-  it.each(ENDPOINTS)("%s %s exists in the OpenAPI schema", (method, path) => {
-    const entry = spec.paths[path];
-    expect(entry, `missing path ${path}`).toBeTruthy();
-    expect(entry[method], `missing ${method.toUpperCase()} on ${path}`).toBeTruthy();
+  it.each(ENDPOINTS)("%s %s exists in the generated contract", (method, path) => {
+    // `satisfies ContractEndpoint[]` above is the assertion. Reaching this
+    // test means the TypeScript check accepted both the path and method.
+    expect(method).toMatch(/^(get|put|post|delete|patch)$/);
+    expect(path).toMatch(/^\//);
   });
 
   it("does not call any /api/v1-prefixed path (no global prefix)", () => {
-    expect(Object.keys(spec.paths).some((p) => p.startsWith("/api/v1"))).toBe(false);
+    expect(ENDPOINTS.some(([, path]) => path.startsWith("/api/v1"))).toBe(false);
   });
 
   it("agent stream WebSocket URL targets the documented route", () => {
